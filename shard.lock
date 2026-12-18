@@ -18,7 +18,7 @@ shards:
 
   qemu:
     git: https://github.com/ch1c0t/crystal.qemu.git
-    version: 0.0.0+git.commit.cdb02961a3b60802cc9215cb8bfdd42b6c6176cb
+    version: 0.0.0+git.commit.7231b2e3510c861fabce45243a5cef15f9bdebc5
 
   queue:
     git: https://github.com/ch1c0t/crystal.queue.git
@@ -46,5 +46,5 @@ shards:
 
   xephyr_context:
     git: https://github.com/ch1c0t/xephyr.context.git
-    version: 0.0.0+git.commit.9c88a91c1af54e49ff62d9a5d5b79fb950a0c7bf
+    version: 0.0.0+git.commit.355c3e5b11038fc44db8cd0a6e851f5018f033b3
 
