@@ -7,21 +7,18 @@ def self.font_path(height : Int32) : String
     available = FONT_HEIGHTS.map(&.to_s).join(", ")
     raise ArgumentError.new("Unsupported font height #{height}px. Available heights: #{available}.")
   end
-
   "/usr/share/consolefonts/ter-1#{height}n.psf.gz"
 end
 
-# Build a guest-shell command without typing path separators. QEMU's guest
-# keyboard input can be layout-dependent, so navigate using simple relative
-# directory names and pass setfont only the filename.
-def self.font_command(height : Int32) : String
-  filename = font_path(height).split('/').last
-  "cd && cd .. && cd usr && cd share && cd consolefonts && setfont #{filename} && cd && echo FONTSETDONE"
+# This is the only command typed into the guest console. It establishes
+# networking and installs the agent that enables reliable structured commands.
+# The final marker is emitted even when an earlier step fails.
+def self.guest_agent_bootstrap_command : String
+  "setup-interfaces -ar && setup-apkrepos -1c && apk add qemu-guest-agent qemu-guest-agent-openrc && rc-update add qemu-guest-agent default && rc-service qemu-guest-agent start; echo QEMU_BOOTSTRAP_COMMAND_FINISHED"
 end
 
 def self.focus? : Bool
   value = ENV.fetch(FOCUS_ENV, "true").strip.downcase
-
   case value
   when "1", "true", "yes", "on"
     true
@@ -40,16 +37,25 @@ def initialize(@agent : Agent)
   @definition = TmuxREPL.define("alpine") do |repl|
     repl.on_command("ocr") do |context, arguments|
       raise ArgumentError.new("Usage: ocr") unless arguments.empty?
-
       result = @agent.interaction.latest_ocr
       if error = result.error
         raise "OCR failed for frame #{result.timestamp}: #{error}"
       end
-
       if result.text.strip.empty?
         context.puts("(no text recognized)")
       else
         context.write(result.text)
+      end
+    end
+
+    repl.on_command("bootstrap") do |context, arguments|
+      raise ArgumentError.new("Usage: bootstrap") unless arguments.empty?
+      if @agent.guest_provisioned?
+        context.puts("Guest is already provisioned.")
+      elsif @agent.bootstrap
+        context.puts("Guest provisioning completed.")
+      else
+        context.puts("Guest provisioning is already running.")
       end
     end
 
@@ -59,10 +65,15 @@ def initialize(@agent : Agent)
         available = FONT_HEIGHTS.map(&.to_s).join(", ")
         raise ArgumentError.new("Usage: font <height>; available heights: #{available}")
       end
-
-      @agent.interaction.type(Alpine::REPL.font_command(height))
-      @agent.vm.send_key("ret")
-      @agent.interaction.wait_for_text("FONTSETDONE", 30.seconds, :third_quadrant)
+      unless @agent.guest_provisioned? && @agent.guest_agent_ready?
+        raise "Guest is not ready for commands yet. Wait for bootstrap or run bootstrap to retry."
+      end
+      result = @agent.interaction.execute("setfont #{Alpine::REPL.font_path(height)}")
+      unless result.success?
+        output = [result.stdout.strip, result.stderr.strip].reject(&.empty?).join("\n")
+        details = output.empty? ? "" : ": #{output}"
+        raise "setfont failed with exit code #{result.exit_code}#{details}"
+      end
       context.puts("Set Terminus console font height to #{height}px.")
     end
   end
@@ -71,7 +82,6 @@ end
 def run : Nil
   Signal::INT.trap { terminate_on_signal }
   Signal::TERM.trap { terminate_on_signal }
-
   begin
     focus = self.class.focus?
     @definition.start(focus: focus)
@@ -83,6 +93,16 @@ def run : Nil
       Log.info { "Alpine REPL started in session 'alpine'; switch to it with: tmux switch-client -t alpine" }
     end
 
+    # Provision asynchronously so DNS, mirror, and package failures never
+    # prevent the user from entering the host REPL.
+    spawn do
+      begin
+        @agent.bootstrap
+      rescue error
+        Log.error { "Automatic guest bootstrap failed; the host REPL remains available. Run bootstrap to retry: #{error.message}" }
+      end
+    end
+
     @definition.serve
   ensure
     stop
@@ -91,7 +111,6 @@ end
 
 def stop : Nil
   return if @stopped
-
   @stopped = true
   @definition.stop if @started
 end
