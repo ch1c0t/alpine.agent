@@ -57,28 +57,81 @@ describe Alpine::REPL do
     end
   end
 
-  describe ".console_input_events" do
-    it "maps lowercase letters, digits, spaces, and hyphens to ordered key events" do
-      Alpine::REPL.console_input_events("a1 -").should eq([
-        {"a", true}, {"a", false},
-        {"1", true}, {"1", false},
-        {"spc", true}, {"spc", false},
-        {"minus", true}, {"minus", false},
-      ])
+  describe ".console_keycodes" do
+    it "maps lowercase letters, digits, spaces, and hyphens to individual QEMU keys" do
+      Alpine::REPL.console_keycodes('a').should eq(["a"])
+      Alpine::REPL.console_keycodes('9').should eq(["9"])
+      Alpine::REPL.console_keycodes(' ').should eq(["spc"])
+      Alpine::REPL.console_keycodes('-').should eq(["minus"])
     end
 
-    it "maps path punctuation and uses Shift+Minus for underscores" do
-      Alpine::REPL.console_input_events("/._=").should eq([
-        {"slash", true}, {"slash", false},
-        {"dot", true}, {"dot", false},
-        {"shift", true}, {"minus", true}, {"minus", false}, {"shift", false},
-        {"equal", true}, {"equal", false},
-      ])
+    it "maps path punctuation and uses a simultaneous Shift+Minus chord for underscores" do
+      Alpine::REPL.console_keycodes('/').should eq(["slash"])
+      Alpine::REPL.console_keycodes('.').should eq(["dot"])
+      Alpine::REPL.console_keycodes('_').should eq(["shift", "minus"])
+      Alpine::REPL.console_keycodes('=').should eq(["equal"])
     end
 
     it "rejects characters without an explicit QEMU key mapping" do
       expect_raises(ArgumentError) do
-        Alpine::REPL.console_input_events("echo $HOME")
+        Alpine::REPL.console_keycodes(' do
+    it "recognizes module, mount, and APK failures from the guest console" do
+      [
+        "modprobe: module 9pnet_virtio not found in modules.dep",
+        "mount: mounting shared0 on /mnt/shared failed: No such file or directory",
+        "ERROR: Unable to setup the cache: No such file or directory",
+        "service qemu-guest-agent does not exist",
+      ].each do |output|
+        Alpine::REPL.guest_console_command_error?(output).should be_true
+      end
+    end
+
+    it "does not classify successful command output or a root prompt as failure" do
+      Alpine::REPL.guest_console_command_error?("localhost:~#").should be_false
+      Alpine::REPL.guest_console_command_error?("Updating repository indexes... done.").should be_false
+    end
+
+    it "recognizes when the host-created cache directory is not visible in the guest" do
+      Alpine::REPL.guest_console_command_error?(
+        "ls: /mnt/shared/alpine/apk-cache/v3.25/x86_64: No such file or directory"
+      ).should be_true
+      Alpine::REPL.guest_console_command_error?(
+        "drwxr-xr-x 2 root root 4096 /mnt/shared/alpine/apk-cache/v3.25/x86_64"
+      ).should be_false
+    end
+  end
+
+  describe ".guest_console_prompt?" do
+    it "recognizes the normal root prompt" do
+      Alpine::REPL.guest_console_prompt?("setup complete\nlocalhost:~#").should be_true
+    end
+
+    it "recognizes the prompt from the captured Alpine console transcript" do
+      Alpine::REPL.guest_console_prompt?("udhcpc: lease of 10.0.2.15 obtained\nlocalhost :“# _").should be_true
+    end
+
+    it "recognizes a prompt when the cursor is reported on a separate line" do
+      Alpine::REPL.guest_console_prompt?("localhost :“#\n_").should be_true
+    end
+
+    it "does not confuse the prompt in an echoed command with command completion" do
+      Alpine::REPL.guest_console_prompt?("localhost:~# setup-interfaces -ar").should be_false
+    end
+
+    it "does not treat an arbitrary hash as a root prompt" do
+      Alpine::REPL.guest_console_prompt?("Starting service...\n#").should be_false
+    end
+  end
+end
+)
+      end
+    end
+
+    it "can map every character in the cache-enabled bootstrap commands" do
+      Alpine::REPL.guest_agent_bootstrap_steps("/mnt/shared/alpine/apk-cache/v3.25/x86_64").each do |command, _timeout|
+        command.each_char do |character|
+          Alpine::REPL.console_keycodes(character).should_not be_empty
+        end
       end
     end
   end
