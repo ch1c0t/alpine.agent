@@ -69,14 +69,16 @@ APK downloads and caches that package instead. Normal repository and package
 signature verification remain enabled. Repository indexes may still need to
 be refreshed over the network.
 
-The console input is intentionally kept free of shell operators. Path
-separators, dots, equals signs, digits, and underscores are sent with QEMU
-keycodes instead of relying on host-to-guest keyboard-layout translation.
-Underscores use a simultaneous QMP `shift` + `minus` chord (not a synthetic
-`shift-minus` key name). Bootstrap checks command output for common errors
-and verifies that the host-created cache directory is visible inside the guest
-through the 9p mount before asking APK to use the cache. This functional check
-avoids relying on exact OCR transcription of `/proc/mounts` paths.
+The console input is intentionally kept free of shell operators. Every
+character is sent through one ordered QMP `input-send-event` sequence using
+QEMU keycodes; this avoids interleaving host-side `xdotool` text injection with
+separate QMP key presses. Spaces, lowercase letters, digits, path punctuation,
+and hyphens are mapped explicitly. Underscores are emitted as a Shift+Minus
+key chord, with the modifier released after each character. Bootstrap checks
+command output for common errors and verifies that the host-created cache
+directory is visible inside the guest through the 9p mount before asking APK
+to use the cache. This functional check avoids relying on exact OCR
+transcription of `/proc/mounts` paths.
 
 After the guest agent connects, all remaining guest commands use the
 structured QEMU Guest Agent execution API instead of simulated keyboard input.
