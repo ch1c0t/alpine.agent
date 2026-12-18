@@ -70,11 +70,13 @@ signature verification remain enabled. Repository indexes may still need to
 be refreshed over the network.
 
 The console input is intentionally kept free of shell operators. Every
-character is sent through one ordered QMP `input-send-event` sequence using
-QEMU keycodes; this avoids interleaving host-side `xdotool` text injection with
-separate QMP key presses. Spaces, lowercase letters, digits, path punctuation,
-and hyphens are mapped explicitly. Underscores are emitted as a Shift+Minus
-key chord, with the modifier released after each character. Bootstrap checks
+character is sent with QMP `send-key` using an explicit QEMU keycode; no
+host-side `xdotool` text injection is mixed into the command. Each QMP call
+presses only one character (or a simultaneous modifier chord), holds it for
+50 ms, and waits 75 ms before sending the next one. This pacing gives the guest
+keyboard driver time to observe each press and release. Spaces, lowercase
+letters, digits, path punctuation, and hyphens are mapped explicitly.
+Underscores are emitted as a Shift+Minus key chord. Bootstrap checks
 command output for common errors and verifies that the host-created cache
 directory is visible inside the guest through the 9p mount before asking APK
 to use the cache. This functional check avoids relying on exact OCR
