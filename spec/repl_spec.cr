@@ -127,11 +127,38 @@ describe Alpine::REPL do
       ).should be_true
     end
 
-    it "recognizes command errors so bootstrap can fail immediately" do
+    it "waits for the root prompt even when command output reports an error" do
       Alpine::REPL.guest_console_command_complete?(
         "modprobe: module 9pnet_virtio not found in modules.dep"
+      ).should be_false
+      Alpine::REPL.guest_console_command_complete?(
+        "modprobe: module 9pnet_virtio not found in modules.dep\nlocalhost:~#"
       ).should be_true
     end
+  end
+
+  describe ".guest_console_command_output" do
+    it "extracts only the output after the latest echoed command" do
+      output = Alpine::REPL.guest_console_command_output(
+        "localhost:~# old-command\n-sh: old-command: not found\n" +
+        "localhost:~# ls -d /sys/module/9pnet_virtio\n" +
+        "/sys/module/9pnet_virtio\nlocalhost:~#"
+      )
+
+      output.should eq("/sys/module/9pnet_virtio")
+      Alpine::REPL.guest_console_command_error?(output).should be_false
+    end
+
+    it "keeps errors from the current command but ignores older errors" do
+      output = Alpine::REPL.guest_console_command_output(
+        "localhost:~# old-command\n-sh: old-command: not found\n" +
+        "localhost:~# ls -d /sys/module/missing\n" +
+        "ls: /sys/module/missing: No such file or directory\nlocalhost:~#"
+      )
+
+      Alpine::REPL.guest_console_command_error?(output).should be_true
+    end
+  end
   end
 
   describe ".guest_console_prompt?" do
