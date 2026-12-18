@@ -33,11 +33,23 @@ module Alpine
         begin
           unless guest_agent_connected?
             Log.info { "Configuring guest networking and installing QEMU Guest Agent" }
+            send_guest_console_keycodes(["ctrl", "l"])
             cache_directory = @package_cache.try(&.guest_directory)
             Alpine::REPL.guest_agent_bootstrap_steps(cache_directory).each do |step|
               command, timeout = step
               Log.info { "Running guest console bootstrap step: #{command}" }
               execute_guest_console_command(command, timeout)
+
+              if cache_directory && command.starts_with?("mount -t 9p ")
+                mount_status = execute_guest_console_command("grep /mnt/shared /proc/mounts", 10.seconds)
+                unless Alpine::REPL.guest_console_shared_mount?(mount_status)
+                  raise "QEMU shared directory is not mounted at /mnt/shared. /proc/mounts output: #{mount_status}"
+                end
+
+                # The cache directory is created on the host before QEMU starts.
+                # Listing it from the guest confirms that the 9p share exposes it.
+                execute_guest_console_command("ls -ld #{cache_directory}", 10.seconds)
+              end
             end
             wait_for_guest_agent(30.seconds)
             execute_guest_command("true", 5.seconds)
@@ -76,7 +88,7 @@ module Alpine
         @bootstrap_mutex.synchronize { @guest_provisioned }
       end
       
-      private def execute_guest_console_command(command : String, timeout : Time::Span) : Nil
+      private def execute_guest_console_command(command : String, timeout : Time::Span) : String
         deadline = Time.instant + timeout
         region = XephyrContext::ScreenRegion.from_symbol(:third_quadrant)
         triggered = false
@@ -112,7 +124,10 @@ module Alpine
           end
       
           last_text = result.text
-          return if Alpine::REPL.guest_console_prompt?(last_text)
+          if Alpine::REPL.guest_console_command_error?(last_text)
+            raise "Guest console command failed: #{command.inspect}. Last guest-console OCR: #{last_text}"
+          end
+          return last_text if Alpine::REPL.guest_console_prompt?(last_text)
         end
       end
       
@@ -121,30 +136,37 @@ module Alpine
       # shell metacharacters in the earlier console bootstrap.
       private def type_guest_console_command(command : String) : Nil
         buffer = String::Builder.new
-      
+
         command.each_char do |character|
-          keycode = case character
-                    when '/' then "slash"
-                    when '.' then "dot"
-                    when '_' then "shift-minus"
-                    when '=' then "equal"
-                    else nil
-                    end
-      
-          if keycode
+          keycodes = Alpine::REPL.console_keycodes(character)
+
+          if keycodes
             segment = buffer.to_s
             @interaction.type(segment) unless segment.empty?
             buffer = String::Builder.new
-            @vm.send_key(keycode)
+            send_guest_console_keycodes(keycodes)
           else
             buffer << character
           end
         end
-      
+
         segment = buffer.to_s
         @interaction.type(segment) unless segment.empty?
       end
-      
+
+      # QMP's send-key command accepts a list of keys pressed at the same time.
+      # Modifier chords must be expressed as separate QKeyCodes; "shift-minus" is
+      # not a valid QKeyCode and is silently ignored by the older one-key helper.
+      private def send_guest_console_keycodes(keycodes : Array(String)) : Nil
+        keys = keycodes.map { |keycode| {"type" => "qcode", "data" => keycode} }
+        arguments = JSON.parse({"keys" => keys}.to_json).as_h
+        response = @vm.execute_qmp("send-key", arguments)
+
+        if error = response.as_h["error"]?
+          raise "QEMU rejected guest-console key sequence #{keycodes.inspect}: #{error}"
+        end
+      end
+
       private def guest_agent_connected? : Bool
         response = @vm.execute_qmp("query-chardev")
         chardevs = response.as_h["return"]?.try(&.as_a) || [] of JSON::Any
@@ -373,6 +395,7 @@ module Alpine
     
       if cache_directory
         steps << {"modprobe 9pnet_virtio", 30.seconds}
+        steps << {"ls -d /sys/module/9pnet_virtio", 10.seconds}
         steps << {"mkdir -p /mnt/shared", 30.seconds}
         steps << {"mount -t 9p -o trans=virtio shared0 /mnt/shared", 30.seconds}
         steps << {PackageCache.apk_add_command(cache_directory, ["qemu-guest-agent", "qemu-guest-agent-openrc"]), 180.seconds}
@@ -385,6 +408,51 @@ module Alpine
       steps
     end
     
+    # Return QEMU QKeyCodes for characters that are unreliable through
+    # host-layout-aware text injection. Modifier keys are represented separately.
+    def self.console_keycodes(character : Char) : Array(String)?
+      case character
+      when '/' then ["slash"]
+      when '.' then ["dot"]
+      when '_' then ["shift", "minus"]
+      when '=' then ["equal"]
+      when '0'..'9' then [character.to_s]
+      else nil
+      end
+    end
+
+    # Detect command failures in console output before treating a returned prompt
+    # as successful completion. This prevents later bootstrap steps from running
+    # after a failed module load, mount, or APK operation.
+    def self.guest_console_command_error?(text : String) : Bool
+      normalized = text.downcase
+      [
+        "error:",
+        "not found",
+        "no such file or directory",
+        "does not exist",
+        "not a mountpoint",
+        "not a mount point",
+        "permission denied",
+        "operation not permitted",
+        "failed",
+        "unable to",
+        "can't ",
+        "cannot ",
+      ].any? { |message| normalized.includes?(message) }
+    end
+
+    # /proc/mounts records the source, mount point, and filesystem type. OCR can
+    # misread the trailing zero in the source tag, so validate the latter fields.
+    def self.guest_console_shared_mount?(text : String) : Bool
+      text.lines.any? do |line|
+        fields = line.split
+        fields.size >= 3 &&
+          fields[1] == PackageCache::MOUNT_POINT &&
+          fields[2] == "9p"
+      end
+    end
+
     # Recognize the live Alpine root prompt. OCR may misread the tilde in "~#",
     # and the cursor may appear as an underscore on the same or following line.
     def self.guest_console_prompt?(text : String) : Bool
