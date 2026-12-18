@@ -87,46 +87,46 @@ module Alpine
       private def execute_guest_console_command(command : String, timeout : Time::Span) : String
         deadline = Time.instant + timeout
         region = XephyrContext::ScreenRegion.from_symbol(:third_quadrant)
-        triggered = false
-        last_text = ""
-      
-        loop do
-          remaining = deadline - Time.instant
-          if remaining <= 0.seconds
-            raise "Timed out waiting for the guest shell prompt after #{command.inspect}. Last guest-console OCR: #{last_text}"
-          end
-      
-          # Wait for a frame that actually contains the guest hostname instead
-          # of accepting an arbitrary framebuffer update. Otherwise an unrelated
-          # frame (for example, a leftover OpenRC message) can be consumed first;
-          # the subsequent wait would then miss the already-rendered shell prompt
-          # if the framebuffer becomes static.
-          state = if triggered
-            @interaction.text_recognition.wait_until("localhost", remaining, region)
-          else
-            @interaction.text_recognition.wait_until("localhost", remaining, region) do
-              type_guest_console_command(command)
-              @vm.send_key("ret")
-              triggered = true
-            end
-          end
-      
-          remaining = deadline - Time.instant
-          if remaining <= 0.seconds
-            raise "Timed out waiting for the guest shell prompt after #{command.inspect}. Last guest-console OCR: #{last_text}"
-          end
-      
-          result = @interaction.text_recognition.wait_for(state.timestamp, remaining, region)
-          if error = result.error
-            raise "Guest-console OCR failed after #{command.inspect}: #{error}"
-          end
-      
-          last_text = result.text
-          if Alpine::REPL.guest_console_command_error?(last_text)
-            raise "Guest console command failed: #{command.inspect}. Last guest-console OCR: #{last_text}"
-          end
-          return last_text if Alpine::REPL.guest_console_prompt?(last_text)
+        remaining = deadline - Time.instant
+        if remaining <= 0.seconds
+          raise "Timed out waiting for the guest shell prompt after #{command.inspect}"
         end
+      
+        # Match the actual prompt (or a command error), not merely "localhost".
+        # The hostname is already present in the echoed command line, so matching
+        # that substring can return before the command has finished. A predicate
+        # also lets TextRecognition inspect every frame without restarting its
+        # timestamp baseline and accidentally skipping the final prompt.
+        matcher = ->(text : String) { Alpine::REPL.guest_console_command_complete?(text) }
+        state = @interaction.text_recognition.wait_until(
+          "guest command completion",
+          remaining,
+          region,
+          matcher
+        ) do
+          type_guest_console_command(command)
+          @vm.send_key("ret")
+        end
+      
+        remaining = deadline - Time.instant
+        if remaining <= 0.seconds
+          raise "Timed out waiting for the guest shell prompt after #{command.inspect}"
+        end
+      
+        result = @interaction.text_recognition.wait_for(state.timestamp, remaining, region)
+        if error = result.error
+          raise "Guest-console OCR failed after #{command.inspect}: #{error}"
+        end
+      
+        text = result.text
+        if Alpine::REPL.guest_console_command_error?(text)
+          raise "Guest console command failed: #{command.inspect}. Last guest-console OCR: #{text}"
+        end
+        unless Alpine::REPL.guest_console_prompt?(text)
+          raise "Guest command completion was detected without a root shell prompt after #{command.inspect}. Last guest-console OCR: #{text}"
+        end
+      
+        text
       end
       
       # Send one character at a time. A single input-send-event batch can
@@ -447,6 +447,12 @@ module Alpine
         .find { |candidate| !candidate.empty? }
     
       !!(line && line.includes?("localhost") && line.ends_with?("#"))
+    end
+    
+    # A command is complete only when its root prompt has returned or the
+    # console has reported an explicit command failure.
+    def self.guest_console_command_complete?(text : String) : Bool
+      guest_console_prompt?(text) || guest_console_command_error?(text)
     end
     
     def self.focus? : Bool
