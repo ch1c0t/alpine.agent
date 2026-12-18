@@ -37,7 +37,8 @@ def bootstrap : Bool
           # the guest is a functional check that the 9p mount exposes the host
           # share. Avoid parsing /proc/mounts through OCR: small path errors
           # such as "/mt/shared" instead of "/mnt/shared" cause false failures.
-          execute_guest_console_command("ls -ld #{cache_directory}", 10.seconds)
+          Log.info { "Verifying that the guest can access the shared APK cache: #{cache_directory}" }
+          execute_guest_console_command("ls -ld #{cache_directory}", 30.seconds)
         end
       end
       wait_for_guest_agent(30.seconds)
@@ -80,7 +81,10 @@ end
 private def execute_guest_console_command(command : String, timeout : Time::Span) : String
   deadline = Time.instant + timeout
   region = XephyrContext::ScreenRegion.from_symbol(:third_quadrant)
-  remaining = deadline - Time.instant
+  # TextRecognition.wait_until starts its timeout before invoking the trigger.
+  # Guest-console input uses one QMP round-trip per character, so reserve up to
+  # one second per character for typing without stealing the command's wait time.
+  remaining = deadline - Time.instant + Alpine::REPL.guest_console_input_timeout(command)
   if remaining <= 0.seconds
     raise "Timed out waiting for the guest shell prompt after #{command.inspect}"
   end
@@ -100,7 +104,7 @@ private def execute_guest_console_command(command : String, timeout : Time::Span
   }
 
   @interaction.text_recognition.wait_until(
-    "guest root shell prompt",
+    "guest root shell prompt after #{command.inspect}",
     remaining,
     region,
     matcher
