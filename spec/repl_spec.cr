@@ -159,7 +159,6 @@ describe Alpine::REPL do
       Alpine::REPL.guest_console_command_error?(output).should be_true
     end
   end
-  end
 
   describe ".guest_console_prompt?" do
     it "recognizes the normal root prompt" do
