@@ -52,7 +52,7 @@ def bootstrap : Bool
     rescue
       ""
     end
-    details = screen_text.empty? ? "" : "\\nGuest console: #{screen_text}"
+    details = screen_text.empty? ? "" : "\nGuest console: #{screen_text}"
     raise "Guest bootstrap failed: #{error.message}#{details}"
   ensure
     @bootstrap_mutex.synchronize { @bootstrap_running = false }
@@ -119,6 +119,7 @@ private def type_guest_console_command(command : String) : Nil
     keycode = case character
               when '/' then "slash"
               when '.' then "dot"
+              when '_' then "shift-minus"
               when '=' then "equal"
               else nil
               end
@@ -168,7 +169,7 @@ end
 private def execute_guest_command(command : String, timeout : Time::Span = 30.seconds) : QEMU::CommandResult
   result = @interaction.execute(command, timeout)
   return result if result.success?
-  output = [result.stdout.strip, result.stderr.strip].reject(&.empty?).join("\\n")
+  output = [result.stdout.strip, result.stderr.strip].reject(&.empty?).join("\n")
   details = output.empty? ? "" : ": #{output}"
   raise "Guest command failed with exit code #{result.exit_code}#{details}"
 end

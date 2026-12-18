@@ -36,7 +36,7 @@ end
 # and the cursor may appear as an underscore on the same or following line.
 def self.guest_console_prompt?(text : String) : Bool
   line = text.lines.reverse_each
-    .map { |candidate| candidate.downcase.gsub(/\\s+/, "").gsub(/[_█▏▎▌]+$/, "") }
+    .map { |candidate| candidate.downcase.gsub(/\s+/, "").gsub(/[_█▏▎▌]+$/, "") }
     .find { |candidate| !candidate.empty? }
 
   !!(line && line.includes?("localhost") && line.ends_with?("#"))
@@ -95,7 +95,7 @@ def initialize(@agent : Agent)
       end
       result = @agent.interaction.execute("setfont #{Alpine::REPL.font_path(height)}")
       unless result.success?
-        output = [result.stdout.strip, result.stderr.strip].reject(&.empty?).join("\\n")
+        output = [result.stdout.strip, result.stderr.strip].reject(&.empty?).join("\n")
         details = output.empty? ? "" : ": #{output}"
         raise "setfont failed with exit code #{result.exit_code}#{details}"
       end

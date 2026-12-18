@@ -5,18 +5,18 @@ class PackageCache
   getter guest_directory : String
 
   def self.iso_coordinates(iso_path : String) : Tuple(String, String)?
-    match = File.basename(iso_path).match(/\\Aalpine-(?:virt|extended)-(\\d+\\.\\d+\\.\\d+)-([a-z0-9_]+)\\.iso\\z/)
+    match = File.basename(iso_path).match(/\Aalpine-(?:virt|extended)-(\d+\.\d+\.\d+)-([a-z0-9_]+)\.iso\z/)
     return nil unless match
 
     {match[1], match[2]}
   end
 
   def self.relative_path(version : String, architecture : String) : String
-    match = version.match(/\\A(\\d+)\\.(\\d+)(?:\\.\\d+)?\\z/)
+    match = version.match(/\A(\d+)\.(\d+)(?:\.\d+)?\z/)
     raise ArgumentError.new("Invalid Alpine version: #{version.inspect}") unless match
-    raise ArgumentError.new("Invalid Alpine architecture: #{architecture.inspect}") unless architecture.matches?(/\\A[a-z0-9_]+\\z/)
+    raise ArgumentError.new("Invalid Alpine architecture: #{architecture.inspect}") unless architecture.matches?(/\A[a-z0-9_]+\z/)
 
-    architecture_directory = architecture.gsub("_", "-")
+    architecture_directory = architecture
     File.join("alpine", "apk-cache", "v#{match[1]}.#{match[2]}", architecture_directory)
   end
 
@@ -34,7 +34,7 @@ class PackageCache
 
     raise ArgumentError.new("At least one APK package must be provided") if packages.empty?
     packages.each do |package|
-      unless package.matches?(/\\A[a-z0-9][a-z0-9-]*\\z/)
+      unless package.matches?(/\A[a-z0-9][a-z0-9-]*\z/)
         raise ArgumentError.new("Invalid APK package name: #{package.inspect}")
       end
     end

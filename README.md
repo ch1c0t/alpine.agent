@@ -50,7 +50,7 @@ For an ISO whose filename identifies its Alpine release and architecture, the
 cache lives in the QEMU shared directory under:
 
 ~~~text
-alpine/apk-cache/v3.25/x86-64/
+alpine/apk-cache/v3.25/x86_64/
 ~~~
 
 The path is partitioned by Alpine minor release and architecture. It is

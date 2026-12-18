@@ -18,7 +18,7 @@ describe Alpine::PackageCache do
 
   describe ".relative_path" do
     it "partitions the shared cache by Alpine minor release and architecture" do
-      Alpine::PackageCache.relative_path("3.25.1", "x86_64").should eq("alpine/apk-cache/v3.25/x86-64")
+      Alpine::PackageCache.relative_path("3.25.1", "x86_64").should eq("alpine/apk-cache/v3.25/x86_64")
       Alpine::PackageCache.relative_path("3.24.2", "aarch64").should eq("alpine/apk-cache/v3.24/aarch64")
     end
 
@@ -36,10 +36,10 @@ describe Alpine::PackageCache do
   describe ".apk_add_command" do
     it "uses APK's cache directory and predownload options without disabling signature checks" do
       Alpine::PackageCache.apk_add_command(
-        "/mnt/shared/alpine/apk-cache/v3.25/x86-64",
+        "/mnt/shared/alpine/apk-cache/v3.25/x86_64",
         ["qemu-guest-agent", "qemu-guest-agent-openrc"]
       ).should eq(
-        "apk --cache-dir /mnt/shared/alpine/apk-cache/v3.25/x86-64 --cache-predownload add qemu-guest-agent qemu-guest-agent-openrc"
+        "apk --cache-dir /mnt/shared/alpine/apk-cache/v3.25/x86_64 --cache-predownload add qemu-guest-agent qemu-guest-agent-openrc"
       )
     end
 
