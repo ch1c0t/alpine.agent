@@ -26,7 +26,6 @@ def bootstrap : Bool
   begin
     unless guest_agent_connected?
       Log.info { "Configuring guest networking and installing QEMU Guest Agent" }
-      send_guest_console_keycodes(["ctrl", "l"])
       cache_directory = @package_cache.try(&.guest_directory)
       Alpine::REPL.guest_agent_bootstrap_steps(cache_directory).each do |step|
         command, timeout = step
