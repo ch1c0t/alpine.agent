@@ -10,11 +10,24 @@ def self.font_path(height : Int32) : String
   "/usr/share/consolefonts/ter-1#{height}n.psf.gz"
 end
 
-# This is the only command typed into the guest console. It establishes
-# networking and installs the agent that enables reliable structured commands.
-# The final marker is emitted even when an earlier step fails.
-def self.guest_agent_bootstrap_command : String
-  "setup-interfaces -ar && setup-apkrepos -1c && apk add qemu-guest-agent qemu-guest-agent-openrc && rc-update add qemu-guest-agent default && rc-service qemu-guest-agent start; echo QEMU_BOOTSTRAP_COMMAND_FINISHED"
+# Keep console input to lowercase letters, digits, spaces, and hyphens. Each
+# command is sent separately because shell operators and punctuation are
+# especially vulnerable to host/guest keyboard-layout translation.
+def self.guest_agent_bootstrap_steps : Array(Tuple(String, Time::Span))
+  [
+    {"setup-interfaces -ar", 120.seconds},
+    {"setup-apkrepos -1c", 120.seconds},
+    {"apk add qemu-guest-agent qemu-guest-agent-openrc", 180.seconds},
+    {"rc-update add qemu-guest-agent default", 30.seconds},
+    {"rc-service qemu-guest-agent start", 30.seconds},
+  ]
+end
+
+# The prompt must be the final non-empty line. A prompt substring in the
+# echoed command line is not evidence that the command has completed.
+def self.guest_console_prompt?(text : String) : Bool
+  line = text.lines.reverse_each.find { |candidate| !candidate.strip.empty? }
+  line ? line.gsub(/\s+/, "").ends_with?("~#") : false
 end
 
 def self.focus? : Bool
@@ -94,7 +107,7 @@ def run : Nil
     end
 
     # Provision asynchronously so DNS, mirror, and package failures never
-    # prevent the user from entering the host REPL.
+    # prevent the user from entering or using the host REPL.
     spawn do
       begin
         @agent.bootstrap

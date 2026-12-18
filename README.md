@@ -40,18 +40,31 @@ After root login, the host alpine REPL starts immediately. Guest provisioning
 runs in the background, so DNS, mirror discovery, or package installation
 failures do not prevent entering or using the host REPL.
 
-Provisioning first runs setup-interfaces -ar to configure the first available
-network interface with DHCP and restart networking. It then uses
-setup-apkrepos -1c to configure Alpine main and community, installs
-qemu-guest-agent and qemu-guest-agent-openrc, and enables and starts the
-agent service. Once the QEMU Guest Agent connects, all further guest commands
-use the structured QEMU Guest Agent execution API instead of simulated
-keyboard input.
+Provisioning enters each guest-console command separately and waits until a
+new OCR frame ends with the root shell prompt before entering the next one.
+This prevents the shell from interpreting a damaged combination of commands
+when host and guest keyboard layouts translate punctuation differently. The
+console input is intentionally restricted to lowercase letters, digits,
+spaces, and hyphens:
+
+1. setup-interfaces -ar configures the first available network interface with
+   DHCP and restarts networking.
+2. setup-apkrepos -1c configures Alpine main and community repositories.
+3. apk add qemu-guest-agent qemu-guest-agent-openrc installs QEMU Guest Agent.
+4. rc-update add qemu-guest-agent default enables the service.
+5. rc-service qemu-guest-agent start starts the service.
+
+After the guest agent connects, the bootstrap verifies that it can execute a
+guest command. All remaining guest commands use the structured QEMU Guest
+Agent execution API instead of simulated keyboard input.
 
 The remaining provisioning installs font-terminus and kbd, then applies the
-initial ter-132n Terminus console font. The bootstrap command is the only
-command typed into the guest console; it is deliberately short and uses no
-absolute paths or shell quoting.
+initial ter-132n Terminus console font.
+
+The default Extended ISO boots diskless. Package installations and runlevel
+changes made in that live guest are not persisted across reboots, so this
+bootstrap runs again on each fresh ISO boot. Persistence through Alpine LBU
+or a custom ISO is not configured yet.
 
 The REPL provides:
 

@@ -26,10 +26,13 @@ def bootstrap : Bool
   begin
     unless guest_agent_connected?
       Log.info { "Configuring guest networking and installing QEMU Guest Agent" }
-      @interaction.type(Alpine::REPL.guest_agent_bootstrap_command)
-      @vm.send_key("ret")
-      @interaction.wait_for_text("QEMU_BOOTSTRAP_COMMAND_FINISHED", 180.seconds, :third_quadrant)
+      Alpine::REPL.guest_agent_bootstrap_steps.each do |step|
+        command, timeout = step
+        Log.info { "Running guest console bootstrap step: #{command}" }
+        execute_guest_console_command(command, timeout)
+      end
       wait_for_guest_agent(30.seconds)
+      execute_guest_command("true", 5.seconds)
     end
 
     execute_guest_command("apk add font-terminus kbd", 180.seconds)
@@ -59,6 +62,40 @@ end
 
 def guest_provisioned? : Bool
   @bootstrap_mutex.synchronize { @guest_provisioned }
+end
+
+private def execute_guest_console_command(command : String, timeout : Time::Span) : Nil
+  baseline_timestamp = @interaction.latest_ocr.timestamp
+  @interaction.type(command)
+  @vm.send_key("ret")
+  wait_for_guest_console_prompt(baseline_timestamp, command, timeout)
+end
+
+# The command line itself still contains the prompt that preceded it. Wait
+# for a newer OCR frame whose final non-empty line is the prompt again, rather
+# than matching that earlier prompt substring.
+private def wait_for_guest_console_prompt(
+  after_timestamp : Int64,
+  command : String,
+  timeout : Time::Span
+) : Nil
+  deadline = Time.instant + timeout
+  last_text = ""
+
+  loop do
+    remaining = deadline - Time.instant
+    if remaining <= 0.seconds
+      raise "Timed out waiting for the guest shell prompt after #{command.inspect}. Last console output: #{last_text}"
+    end
+
+    result = @interaction.latest_ocr(remaining < 5.seconds ? remaining : 5.seconds)
+    if result.timestamp > after_timestamp
+      last_text = result.text
+      return if Alpine::REPL.guest_console_prompt?(last_text)
+    end
+
+    sleep 100.milliseconds
+  end
 end
 
 private def guest_agent_connected? : Bool

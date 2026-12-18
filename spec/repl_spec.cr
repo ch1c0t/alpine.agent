@@ -18,26 +18,41 @@ describe Alpine::REPL do
     end
   end
 
-  describe ".guest_agent_bootstrap_command" do
-    it "configures DHCP before trying to discover Alpine mirrors" do
-      command = Alpine::REPL.guest_agent_bootstrap_command
-      interface_setup = command.index("setup-interfaces -ar").not_nil!
-      mirror_setup = command.index("setup-apkrepos -1c").not_nil!
-      (interface_setup < mirror_setup).should be_true
+  describe ".guest_agent_bootstrap_steps" do
+    it "configures networking, mirrors, the agent package, and the service in order" do
+      commands = Alpine::REPL.guest_agent_bootstrap_steps.map { |step| step[0] }
+      commands.should eq([
+        "setup-interfaces -ar",
+        "setup-apkrepos -1c",
+        "apk add qemu-guest-agent qemu-guest-agent-openrc",
+        "rc-update add qemu-guest-agent default",
+        "rc-service qemu-guest-agent start",
+      ])
     end
 
-    it "installs and enables the QEMU Guest Agent" do
-      command = Alpine::REPL.guest_agent_bootstrap_command
-      command.should contain("apk add qemu-guest-agent qemu-guest-agent-openrc")
-      command.should contain("rc-update add qemu-guest-agent default")
-      command.should contain("rc-service qemu-guest-agent start")
+    it "uses only lowercase letters, digits, spaces, and hyphens for simulated console input" do
+      Alpine::REPL.guest_agent_bootstrap_steps.each do |command, _timeout|
+        command.matches?(/\A[a-z0-9 -]+\z/).should be_true
+      end
     end
 
-    it "always emits a completion marker so bootstrap errors do not wait forever" do
-      command = Alpine::REPL.guest_agent_bootstrap_command
-      command.ends_with?("; echo QEMU_BOOTSTRAP_COMMAND_FINISHED").should be_true
-      command.includes?("/").should be_false
-      command.includes?("|").should be_false
+    it "allows enough time for network setup and package installation" do
+      timeouts = Alpine::REPL.guest_agent_bootstrap_steps.map { |step| step[1] }
+      timeouts.should eq([120.seconds, 120.seconds, 180.seconds, 30.seconds, 30.seconds])
+    end
+  end
+
+  describe ".guest_console_prompt?" do
+    it "recognizes a root prompt at the end of the latest console output" do
+      Alpine::REPL.guest_console_prompt?("setup complete\nlocalhost:~#").should be_true
+    end
+
+    it "does not confuse the prompt in an echoed command with command completion" do
+      Alpine::REPL.guest_console_prompt?("localhost:~# apk add qemu-guest-agent").should be_false
+    end
+
+    it "tolerates whitespace inserted by OCR" do
+      Alpine::REPL.guest_console_prompt?("localhost : ~ #").should be_true
     end
   end
 end
