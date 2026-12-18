@@ -33,44 +33,27 @@ def self.guest_agent_bootstrap_steps(cache_directory : String? = nil) : Array(Tu
   steps
 end
 
-# Build an ordered sequence of QEMU key-down/key-up events for the
-# lowercase ASCII characters used by bootstrap commands. Keeping the whole
-# command on the QMP input path avoids interleaving xdotool and QMP input.
-def self.console_input_events(command : String) : Array(Tuple(String, Bool))
-  events = [] of Tuple(String, Bool)
-
-  command.each_char do |character|
-    case character
-    when 'a'..'z', '0'..'9'
-      keycode = character.to_s
-      events << {keycode, true}
-      events << {keycode, false}
-    when ' '
-      events << {"spc", true}
-      events << {"spc", false}
-    when '-'
-      events << {"minus", true}
-      events << {"minus", false}
-    when '_'
-      events << {"shift", true}
-      events << {"minus", true}
-      events << {"minus", false}
-      events << {"shift", false}
-    when '/'
-      events << {"slash", true}
-      events << {"slash", false}
-    when '.'
-      events << {"dot", true}
-      events << {"dot", false}
-    when '='
-      events << {"equal", true}
-      events << {"equal", false}
-    else
-      raise ArgumentError.new("Unsupported guest-console character: #{character.inspect}")
-    end
+# Map each supported bootstrap character to the QEMU key (or simultaneous
+# modifier chord) required to produce it on the guest's US console layout.
+def self.console_keycodes(character : Char) : Array(String)
+  case character
+  when 'a'..'z', '0'..'9'
+    [character.to_s]
+  when ' '
+    ["spc"]
+  when '-'
+    ["minus"]
+  when '_'
+    ["shift", "minus"]
+  when '/'
+    ["slash"]
+  when '.'
+    ["dot"]
+  when '='
+    ["equal"]
+  else
+    raise ArgumentError.new("Unsupported guest-console character: #{character.inspect}")
   end
-
-  events
 end
 
 # Detect command failures in console output before treating a returned prompt
