@@ -1,4 +1,3 @@
-class PackageCache
   MOUNT_POINT = "/mnt/shared"
 
   getter host_directory : String
@@ -52,4 +51,3 @@ class PackageCache
   def apk_add_command(packages : Array(String)) : String
     self.class.apk_add_command(@guest_directory, packages)
   end
-end
