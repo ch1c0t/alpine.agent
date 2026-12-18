@@ -33,13 +33,10 @@ def bootstrap : Bool
         execute_guest_console_command(command, timeout)
 
         if cache_directory && command.starts_with?("mount -t 9p ")
-          mount_status = execute_guest_console_command("grep /mnt/shared /proc/mounts", 10.seconds)
-          unless Alpine::REPL.guest_console_shared_mount?(mount_status)
-            raise "QEMU shared directory is not mounted at /mnt/shared. /proc/mounts output: #{mount_status}"
-          end
-
-          # The cache directory is created on the host before QEMU starts.
-          # Listing it from the guest confirms that the 9p share exposes it.
+          # The host creates this directory before QEMU starts. Listing it from
+          # the guest is a functional check that the 9p mount exposes the host
+          # share. Avoid parsing /proc/mounts through OCR: small path errors
+          # such as "/mt/shared" instead of "/mnt/shared" cause false failures.
           execute_guest_console_command("ls -ld #{cache_directory}", 10.seconds)
         end
       end
