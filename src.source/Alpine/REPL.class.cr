@@ -33,17 +33,44 @@ def self.guest_agent_bootstrap_steps(cache_directory : String? = nil) : Array(Tu
   steps
 end
 
-# Return QEMU QKeyCodes for characters that are unreliable through
-# host-layout-aware text injection. Modifier keys are represented separately.
-def self.console_keycodes(character : Char) : Array(String)?
-  case character
-  when '/' then ["slash"]
-  when '.' then ["dot"]
-  when '_' then ["shift", "minus"]
-  when '=' then ["equal"]
-  when '0'..'9' then [character.to_s]
-  else nil
+# Build an ordered sequence of QEMU key-down/key-up events for the
+# lowercase ASCII characters used by bootstrap commands. Keeping the whole
+# command on the QMP input path avoids interleaving xdotool and QMP input.
+def self.console_input_events(command : String) : Array(Tuple(String, Bool))
+  events = [] of Tuple(String, Bool)
+
+  command.each_char do |character|
+    case character
+    when 'a'..'z', '0'..'9'
+      keycode = character.to_s
+      events << {keycode, true}
+      events << {keycode, false}
+    when ' '
+      events << {"spc", true}
+      events << {"spc", false}
+    when '-'
+      events << {"minus", true}
+      events << {"minus", false}
+    when '_'
+      events << {"shift", true}
+      events << {"minus", true}
+      events << {"minus", false}
+      events << {"shift", false}
+    when '/'
+      events << {"slash", true}
+      events << {"slash", false}
+    when '.'
+      events << {"dot", true}
+      events << {"dot", false}
+    when '='
+      events << {"equal", true}
+      events << {"equal", false}
+    else
+      raise ArgumentError.new("Unsupported guest-console character: #{character.inspect}")
+    end
   end
+
+  events
 end
 
 # Detect command failures in console output before treating a returned prompt
