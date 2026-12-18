@@ -8,10 +8,8 @@ Usage:
 
 If ~/Downloads/ISOs/alpine-extended-3.24.2-x86_64.iso exists, boot it first.
 Otherwise, attach regular files from ./disks/ and boot from disk. After the
-console is configured, starts a Tmux REPL with `ocr` and `font <height>`
-commands. The `font` command accepts pixel heights 12, 14, 16, 18, 20, 22,
-24, 28, and 32. The agent runs until the REPL session is closed or Ctrl-C is
-pressed.
+console is configured, starts a Tmux REPL with an `ocr` command. The agent
+runs until the REPL session is closed or Ctrl-C is pressed.
 
 REPL:
   ALPINE_AGENT_REPL_FOCUS=true|false (default: true)
