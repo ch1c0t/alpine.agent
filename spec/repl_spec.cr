@@ -17,4 +17,19 @@ describe Alpine::REPL do
       end
     end
   end
+
+  describe ".font_command" do
+    it "uses a relative font filename and avoids path separators" do
+      command = Alpine::REPL.font_command(16)
+      command.should eq("cd && cd .. && cd usr && cd share && cd consolefonts && setfont ter-116n.psf.gz && cd && echo FONTSETDONE")
+      command.includes?('/').should be_false
+      command.includes?('|').should be_false
+    end
+
+    it "builds the font command for every supported height" do
+      [12, 14, 16, 18, 20, 22, 24, 28, 32].each do |height|
+        Alpine::REPL.font_command(height).should contain("setfont ter-1#{height}n.psf.gz")
+      end
+    end
+  end
 end

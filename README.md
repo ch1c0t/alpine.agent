@@ -36,10 +36,12 @@ agent falls back to regular, non-empty files under `./disks/` and QEMU attaches
 those disk files. The default ISO and disk selection are intentionally simple
 at this stage; explicit ISO and disk selection will be added separately.
 
-After boot, the agent waits for the Alpine login prompt, logs in as root,
-uncomments the online Alpine `main` and `community` repositories, and requests
-installation of `font-terminus` and `kbd`. It then applies the initial
-Terminus `ter-132n` console font before starting the `alpine` tmux REPL.
+After boot, the agent waits for the Alpine login prompt and logs in as root.
+It runs `setup-apkrepos -1c` to configure the first Alpine mirror with both
+`main` and `community`, installs `font-terminus` and `kbd`, and applies the
+initial Terminus `ter-132n` console font before starting the `alpine` tmux
+REPL. The guest setup and font commands use relative directory changes instead
+of typing absolute paths or editing repository files with `sed`.
 
 The REPL provides:
 
