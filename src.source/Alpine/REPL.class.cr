@@ -10,24 +10,33 @@ def self.font_path(height : Int32) : String
   "/usr/share/consolefonts/ter-1#{height}n.psf.gz"
 end
 
-# Keep console input to lowercase letters, digits, spaces, and hyphens. Each
-# command is sent separately because shell operators and punctuation are
-# especially vulnerable to host/guest keyboard-layout translation.
-def self.guest_agent_bootstrap_steps : Array(Tuple(String, Time::Span))
-  [
+# Keep console input free of shell operators. Characters whose guest-console
+# key positions are commonly layout-sensitive are sent as QEMU keycodes.
+def self.guest_agent_bootstrap_steps(cache_directory : String? = nil) : Array(Tuple(String, Time::Span))
+  steps = [
     {"setup-interfaces -ar", 120.seconds},
     {"setup-apkrepos -1c", 120.seconds},
-    {"apk add qemu-guest-agent qemu-guest-agent-openrc", 180.seconds},
-    {"rc-update add qemu-guest-agent default", 30.seconds},
-    {"rc-service qemu-guest-agent start", 30.seconds},
   ]
+
+  if cache_directory
+    steps << {"modprobe 9pnet_virtio", 30.seconds}
+    steps << {"mkdir -p /mnt/shared", 30.seconds}
+    steps << {"mount -t 9p -o trans=virtio shared0 /mnt/shared", 30.seconds}
+    steps << {PackageCache.apk_add_command(cache_directory, ["qemu-guest-agent", "qemu-guest-agent-openrc"]), 180.seconds}
+  else
+    steps << {"apk add qemu-guest-agent qemu-guest-agent-openrc", 180.seconds}
+  end
+
+  steps << {"rc-update add qemu-guest-agent default", 30.seconds}
+  steps << {"rc-service qemu-guest-agent start", 30.seconds}
+  steps
 end
 
 # Recognize the live Alpine root prompt. OCR may misread the tilde in "~#",
 # and the cursor may appear as an underscore on the same or following line.
 def self.guest_console_prompt?(text : String) : Bool
   line = text.lines.reverse_each
-    .map { |candidate| candidate.downcase.gsub(/\s+/, "").gsub(/[_█▏▎▌]+$/, "") }
+    .map { |candidate| candidate.downcase.gsub(/\\s+/, "").gsub(/[_█▏▎▌]+$/, "") }
     .find { |candidate| !candidate.empty? }
 
   !!(line && line.includes?("localhost") && line.ends_with?("#"))
@@ -86,7 +95,7 @@ def initialize(@agent : Agent)
       end
       result = @agent.interaction.execute("setfont #{Alpine::REPL.font_path(height)}")
       unless result.success?
-        output = [result.stdout.strip, result.stderr.strip].reject(&.empty?).join("\n")
+        output = [result.stdout.strip, result.stderr.strip].reject(&.empty?).join("\\n")
         details = output.empty? ? "" : ": #{output}"
         raise "setfont failed with exit code #{result.exit_code}#{details}"
       end

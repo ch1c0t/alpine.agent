@@ -12,6 +12,18 @@ def initialize
   end
 
   @vm = QEMU::VM.new(iso_path: iso_path, name: "Alpine")
+  @package_cache = if iso_path
+    Alpine::PackageCache.for_iso(@vm.shared_path, iso_path)
+  else
+    nil
+  end
+
+  if cache = @package_cache
+    Log.info { "Persistent Alpine APK cache: #{cache.host_directory}" }
+  else
+    Log.info { "Persistent Alpine APK cache is disabled for this boot source" }
+  end
+
   @interaction = QEMU::Interaction.new(@vm)
   @bootstrap_mutex = Mutex.new
   @bootstrap_running = false

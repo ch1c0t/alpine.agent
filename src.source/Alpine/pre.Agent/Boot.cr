@@ -9,8 +9,8 @@ def boot : Nil
 end
 
 # Provision the guest after the host REPL is available. The console is used
-# only to install and start QEMU Guest Agent; all subsequent commands use the
-# structured guest-exec protocol.
+# only to configure networking, mount the persistent package cache, and
+# install/start QEMU Guest Agent; all subsequent commands use guest-exec.
 def bootstrap : Bool
   should_bootstrap = @bootstrap_mutex.synchronize do
     if @bootstrap_running || @guest_provisioned
@@ -26,7 +26,8 @@ def bootstrap : Bool
   begin
     unless guest_agent_connected?
       Log.info { "Configuring guest networking and installing QEMU Guest Agent" }
-      Alpine::REPL.guest_agent_bootstrap_steps.each do |step|
+      cache_directory = @package_cache.try(&.guest_directory)
+      Alpine::REPL.guest_agent_bootstrap_steps(cache_directory).each do |step|
         command, timeout = step
         Log.info { "Running guest console bootstrap step: #{command}" }
         execute_guest_console_command(command, timeout)
@@ -35,7 +36,11 @@ def bootstrap : Bool
       execute_guest_command("true", 5.seconds)
     end
 
-    execute_guest_command("apk add font-terminus kbd", 180.seconds)
+    if cache = @package_cache
+      execute_guest_command(cache.apk_add_command(["font-terminus", "kbd"]), 180.seconds)
+    else
+      execute_guest_command("apk add font-terminus kbd", 180.seconds)
+    end
     execute_guest_command("setfont #{Alpine::REPL.font_path(32)}")
 
     @bootstrap_mutex.synchronize { @guest_provisioned = true }
@@ -47,7 +52,7 @@ def bootstrap : Bool
     rescue
       ""
     end
-    details = screen_text.empty? ? "" : "\nGuest console: #{screen_text}"
+    details = screen_text.empty? ? "" : "\\nGuest console: #{screen_text}"
     raise "Guest bootstrap failed: #{error.message}#{details}"
   ensure
     @bootstrap_mutex.synchronize { @bootstrap_running = false }
@@ -83,7 +88,7 @@ private def execute_guest_console_command(command : String, timeout : Time::Span
       @interaction.text_recognition.wait_until("", remaining, region)
     else
       @interaction.text_recognition.wait_until("", remaining, region) do
-        @interaction.type(command)
+        type_guest_console_command(command)
         @vm.send_key("ret")
         triggered = true
       end
@@ -102,6 +107,34 @@ private def execute_guest_console_command(command : String, timeout : Time::Span
     last_text = result.text
     return if Alpine::REPL.guest_console_prompt?(last_text)
   end
+end
+
+# Use QEMU keycodes for path separators and punctuation. Sending these keys
+# directly avoids the host/guest keyboard-layout translation that affected
+# shell metacharacters in the earlier console bootstrap.
+private def type_guest_console_command(command : String) : Nil
+  buffer = String::Builder.new
+
+  command.each_char do |character|
+    keycode = case character
+              when '/' then "slash"
+              when '.' then "dot"
+              when '=' then "equal"
+              else nil
+              end
+
+    if keycode
+      segment = buffer.to_s
+      @interaction.type(segment) unless segment.empty?
+      buffer = String::Builder.new
+      @vm.send_key(keycode)
+    else
+      buffer << character
+    end
+  end
+
+  segment = buffer.to_s
+  @interaction.type(segment) unless segment.empty?
 end
 
 private def guest_agent_connected? : Bool
@@ -135,7 +168,7 @@ end
 private def execute_guest_command(command : String, timeout : Time::Span = 30.seconds) : QEMU::CommandResult
   result = @interaction.execute(command, timeout)
   return result if result.success?
-  output = [result.stdout.strip, result.stderr.strip].reject(&.empty?).join("\n")
+  output = [result.stdout.strip, result.stderr.strip].reject(&.empty?).join("\\n")
   details = output.empty? ? "" : ": #{output}"
   raise "Guest command failed with exit code #{result.exit_code}#{details}"
 end
