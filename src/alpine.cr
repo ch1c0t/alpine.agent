@@ -150,7 +150,7 @@ module Alpine
   
     module Initialize
       def initialize
-        iso = File.expand_path(File.join(ENV.fetch("HOME"), "Downloads", "ISOs", "alpine-extended-3.24.2-x86_64.iso"))
+        iso = File.expand_path(File.join(ENV.fetch("HOME"), "Downloads", "ISOs", "alpine-virt-3.25.1-x86_64.iso"))
         iso_path = File.file?(iso) && File.size(iso) > 0 ? iso : nil
         disks = Dir.exists?("./disks") ? Dir.glob("./disks/*").select { |path| File.file?(path) && File.size(path) > 0 }.sort : [] of String
       
