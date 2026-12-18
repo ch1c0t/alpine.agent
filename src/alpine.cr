@@ -12,7 +12,7 @@ module Alpine
         @interaction.type("root")
         @vm.send_key("ret")
         @interaction.wait_for_text("You can setup the system", 30.seconds, :third_quadrant)
-        @interaction.type("sed -i 's|^#http|http|' /etc/apk/repositories && apk update && apk add font-terminus kbd && setfont /usr/share/consolefonts/ter-132n.psf.gz")
+        @interaction.type("sed -i '/main$/s/^#//; /community$/s/^#//' /etc/apk/repositories && apk update && apk add font-terminus kbd && setfont /usr/share/consolefonts/ter-132n.psf.gz")
         @vm.send_key("ret")
         Log.info { "Requested font-terminus and kbd installation, followed by the initial 32px console font" }
       end
