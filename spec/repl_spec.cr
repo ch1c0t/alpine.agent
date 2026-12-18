@@ -87,6 +87,13 @@ describe Alpine::REPL do
     end
   end
 
+  describe ".guest_console_input_timeout" do
+    it "reserves typing time for every guest-console character" do
+      command = "ls -ld /mnt/shared/alpine/apk-cache/v3.25/x86_64"
+      Alpine::REPL.guest_console_input_timeout(command).should eq(command.size.seconds)
+    end
+  end
+
   describe ".guest_console_command_error?" do
     it "recognizes module, mount, and APK failures from the guest console" do
       [
