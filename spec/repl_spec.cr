@@ -35,7 +35,7 @@ describe Alpine::REPL do
 
     it "always emits a completion marker so bootstrap errors do not wait forever" do
       command = Alpine::REPL.guest_agent_bootstrap_command
-      command.ends_with("; echo QEMU_BOOTSTRAP_COMMAND_FINISHED").should be_true
+      command.ends_with?("; echo QEMU_BOOTSTRAP_COMMAND_FINISHED").should be_true
       command.includes?("/").should be_false
       command.includes?("|").should be_false
     end
