@@ -92,14 +92,14 @@ describe Alpine::REPL do
       Alpine::REPL.guest_console_command_error?("localhost:~#").should be_false
       Alpine::REPL.guest_console_command_error?("Updating repository indexes... done.").should be_false
     end
-  end
 
-  describe ".guest_console_shared_mount?" do
-    it "requires the mount point and 9p filesystem in /proc/mounts" do
-      Alpine::REPL.guest_console_shared_mount?("shared0 /mnt/shared 9p rw,relatime 0 0").should be_true
-      Alpine::REPL.guest_console_shared_mount?("shared® /mnt/shared 9p rw,relatime 0 0").should be_true
-      Alpine::REPL.guest_console_shared_mount?("mount -t 9p -o trans=virtio shared0 /mnt/shared").should be_false
-      Alpine::REPL.guest_console_shared_mount?("").should be_false
+    it "recognizes when the host-created cache directory is not visible in the guest" do
+      Alpine::REPL.guest_console_command_error?(
+        "ls: /mnt/shared/alpine/apk-cache/v3.25/x86_64: No such file or directory"
+      ).should be_true
+      Alpine::REPL.guest_console_command_error?(
+        "drwxr-xr-x 2 root root 4096 /mnt/shared/alpine/apk-cache/v3.25/x86_64"
+      ).should be_false
     end
   end
 
