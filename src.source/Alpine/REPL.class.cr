@@ -87,6 +87,12 @@ def self.guest_console_prompt?(text : String) : Bool
   !!(line && line.includes?("localhost") && line.ends_with?("#"))
 end
 
+# A command is complete only when its root prompt has returned or the
+# console has reported an explicit command failure.
+def self.guest_console_command_complete?(text : String) : Bool
+  guest_console_prompt?(text) || guest_console_command_error?(text)
+end
+
 def self.focus? : Bool
   value = ENV.fetch(FOCUS_ENV, "true").strip.downcase
   case value
