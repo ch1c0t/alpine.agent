@@ -57,22 +57,29 @@ describe Alpine::REPL do
     end
   end
 
-  describe ".console_keycodes" do
-    it "uses a simultaneous Shift+Minus chord to type an underscore" do
-      Alpine::REPL.console_keycodes('_').should eq(["shift", "minus"])
+  describe ".console_input_events" do
+    it "maps lowercase letters, digits, spaces, and hyphens to ordered key events" do
+      Alpine::REPL.console_input_events("a1 -").should eq([
+        {"a", true}, {"a", false},
+        {"1", true}, {"1", false},
+        {"spc", true}, {"spc", false},
+        {"minus", true}, {"minus", false},
+      ])
     end
 
-    it "maps path punctuation and digits to valid QEMU keycodes" do
-      Alpine::REPL.console_keycodes('/').should eq(["slash"])
-      Alpine::REPL.console_keycodes('.').should eq(["dot"])
-      Alpine::REPL.console_keycodes('=').should eq(["equal"])
-      Alpine::REPL.console_keycodes('9').should eq(["9"])
-      Alpine::REPL.console_keycodes('0').should eq(["0"])
+    it "maps path punctuation and uses Shift+Minus for underscores" do
+      Alpine::REPL.console_input_events("/._=").should eq([
+        {"slash", true}, {"slash", false},
+        {"shift", true}, {"minus", true}, {"minus", false}, {"shift", false},
+        {"dot", true}, {"dot", false},
+        {"equal", true}, {"equal", false},
+      ])
     end
 
-    it "leaves ordinary lowercase letters and spaces to text injection" do
-      Alpine::REPL.console_keycodes('a').should be_nil
-      Alpine::REPL.console_keycodes(' ').should be_nil
+    it "rejects characters without an explicit QEMU key mapping" do
+      expect_raises(ArgumentError) do
+        Alpine::REPL.console_input_events("echo $HOME")
+      end
     end
   end
 
