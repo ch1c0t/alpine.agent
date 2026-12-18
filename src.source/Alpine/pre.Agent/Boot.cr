@@ -89,13 +89,15 @@ private def execute_guest_console_command(command : String, timeout : Time::Span
       raise "Timed out waiting for the guest shell prompt after #{command.inspect}. Last guest-console OCR: #{last_text}"
     end
 
-    # wait_until sets the OCR region before yielding. An empty expected string
-    # means "return the next fresh OCR result", allowing the caller to apply
-    # its own prompt predicate to every frame in the guest-console region.
+    # Wait for a frame that actually contains the guest hostname instead
+    # of accepting an arbitrary framebuffer update. Otherwise an unrelated
+    # frame (for example, a leftover OpenRC message) can be consumed first;
+    # the subsequent wait would then miss the already-rendered shell prompt
+    # if the framebuffer becomes static.
     state = if triggered
-      @interaction.text_recognition.wait_until("", remaining, region)
+      @interaction.text_recognition.wait_until("localhost", remaining, region)
     else
-      @interaction.text_recognition.wait_until("", remaining, region) do
+      @interaction.text_recognition.wait_until("localhost", remaining, region) do
         type_guest_console_command(command)
         @vm.send_key("ret")
         triggered = true
