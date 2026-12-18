@@ -56,6 +56,12 @@ def self.console_keycodes(character : Char) : Array(String)
   end
 end
 
+# wait_until counts the trigger duration against its timeout. Since typing is
+# performed as individual QMP key presses, reserve a conservative input budget.
+def self.guest_console_input_timeout(command : String) : Time::Span
+  command.size.seconds
+end
+
 # Detect command failures in console output before treating a returned prompt
 # as successful completion. This prevents later bootstrap steps from running
 # after a failed module load, mount, or APK operation.
