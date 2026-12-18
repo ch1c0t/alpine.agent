@@ -11,6 +11,14 @@ def self.font_path(height : Int32) : String
   "/usr/share/consolefonts/ter-1#{height}n.psf.gz"
 end
 
+# Build a guest-shell command without typing path separators. QEMU's guest
+# keyboard input can be layout-dependent, so navigate using simple relative
+# directory names and pass setfont only the filename.
+def self.font_command(height : Int32) : String
+  filename = font_path(height).split('/').last
+  "cd && cd .. && cd usr && cd share && cd consolefonts && setfont #{filename} && cd && echo FONTSETDONE"
+end
+
 def self.focus? : Bool
   value = ENV.fetch(FOCUS_ENV, "true").strip.downcase
 
@@ -52,10 +60,10 @@ def initialize(@agent : Agent)
         raise ArgumentError.new("Usage: font <height>; available heights: #{available}")
       end
 
-      path = Alpine::REPL.font_path(height)
-      @agent.interaction.type("setfont #{path}")
+      @agent.interaction.type(Alpine::REPL.font_command(height))
       @agent.vm.send_key("ret")
-      context.puts("Requested Terminus console font height: #{height}px.")
+      @agent.interaction.wait_for_text("FONTSETDONE", 30.seconds, :third_quadrant)
+      context.puts("Set Terminus console font height to #{height}px.")
     end
   end
 end
