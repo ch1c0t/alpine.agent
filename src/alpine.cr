@@ -12,9 +12,9 @@ module Alpine
         @interaction.type("root")
         @vm.send_key("ret")
         @interaction.wait_for_text("You can setup the system", 30.seconds, :third_quadrant)
-        @interaction.type("sed -i 's|^#\(.*\/community\)$|\1|' /etc/apk/repositories && apk update && apk add font-terminus && setfont /usr/share/consolefonts/ter-132n.psf.gz")
+        @interaction.type("sed -i '/main$/s/^#//; /community$/s/^#//' /etc/apk/repositories && apk update && apk add font-terminus kbd && setfont /usr/share/consolefonts/ter-132n.psf.gz")
         @vm.send_key("ret")
-        Log.info { "Requested font-terminus installation and console font configuration (ter-132n)" }
+        Log.info { "Requested font-terminus and kbd installation, followed by the initial 32px console font" }
       end
     end
   
@@ -116,6 +116,16 @@ module Alpine
 
   class REPL
     FOCUS_ENV = "ALPINE_AGENT_REPL_FOCUS"
+    FONT_HEIGHTS = [12, 14, 16, 18, 20, 22, 24, 28, 32] of Int32
+
+    def self.font_path(height : Int32) : String
+      unless FONT_HEIGHTS.includes?(height)
+        available = FONT_HEIGHTS.map(&.to_s).join(", ")
+        raise ArgumentError.new("Unsupported font height #{height}px. Available heights: #{available}.")
+      end
+
+      "/usr/share/consolefonts/ter-1#{height}n.psf.gz"
+    end
     
     def self.focus? : Bool
       value = ENV.fetch(FOCUS_ENV, "true").strip.downcase
@@ -149,6 +159,19 @@ module Alpine
           else
             context.write(result.text)
           end
+        end
+
+        repl.on_command("font") do |context, arguments|
+          height = arguments.size == 1 ? arguments[0].to_i? : nil
+          unless height
+            available = FONT_HEIGHTS.map(&.to_s).join(", ")
+            raise ArgumentError.new("Usage: font <height>; available heights: #{available}")
+          end
+
+          path = Alpine::REPL.font_path(height)
+          @agent.interaction.type("setfont #{path}")
+          @agent.vm.send_key("ret")
+          context.puts("Requested Terminus console font height: #{height}px.")
         end
       end
     end

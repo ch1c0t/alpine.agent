@@ -36,11 +36,18 @@ agent falls back to regular, non-empty files under `./disks/` and QEMU attaches
 those disk files. The default ISO and disk selection are intentionally simple
 at this stage; explicit ISO and disk selection will be added separately.
 
-After boot, the agent waits for the Alpine login prompt, logs in as root, and
-requests installation of `font-terminus` before starting the `alpine` tmux
-REPL. The REPL currently provides:
+After boot, the agent waits for the Alpine login prompt, logs in as root,
+uncomments the online Alpine `main` and `community` repositories, and requests
+installation of `font-terminus` and `kbd`. It then applies the initial
+Terminus `ter-132n` console font before starting the `alpine` tmux REPL.
+
+The REPL provides:
 
 - `ocr` — recognize text in the latest captured guest display frame.
+- `font <height>` — change the guest console font height in pixels. Supported
+  heights are `12`, `14`, `16`, `18`, `20`, `22`, `24`, `28`, and
+  `32`. For example, `font 16` selects `ter-116n`, and `font 32` selects
+  `ter-132n`.
 
 Set `ALPINE_AGENT_REPL_FOCUS=false` to leave the current tmux client in the
 boot pane. Switch to the REPL with `tmux switch-client -t alpine`.
