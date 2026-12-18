@@ -21,7 +21,9 @@ describe Alpine::REPL do
   describe ".guest_agent_bootstrap_command" do
     it "configures DHCP before trying to discover Alpine mirrors" do
       command = Alpine::REPL.guest_agent_bootstrap_command
-      (command.index("setup-interfaces -ar") < command.index("setup-apkrepos -1c")).should be_true
+      interface_setup = command.index("setup-interfaces -ar").not_nil!
+      mirror_setup = command.index("setup-apkrepos -1c").not_nil!
+      (interface_setup < mirror_setup).should be_true
     end
 
     it "installs and enables the QEMU Guest Agent" do
