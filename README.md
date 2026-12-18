@@ -74,8 +74,9 @@ separators, dots, equals signs, digits, and underscores are sent with QEMU
 keycodes instead of relying on host-to-guest keyboard-layout translation.
 Underscores use a simultaneous QMP `shift` + `minus` chord (not a synthetic
 `shift-minus` key name). Bootstrap checks command output for common errors
-and verifies that `shared0` appears as a 9p mount in `/proc/mounts` before
-asking APK to use the cache.
+and verifies that the host-created cache directory is visible inside the guest
+through the 9p mount before asking APK to use the cache. This functional check
+avoids relying on exact OCR transcription of `/proc/mounts` paths.
 
 After the guest agent connects, all remaining guest commands use the
 structured QEMU Guest Agent execution API instead of simulated keyboard input.
