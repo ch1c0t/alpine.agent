@@ -45,7 +45,7 @@ module Alpine
                 # share. Avoid parsing /proc/mounts through OCR: small path errors
                 # such as "/mt/shared" instead of "/mnt/shared" cause false failures.
                 Log.info { "Verifying that the guest can access the shared APK cache: #{cache_directory}" }
-            execute_guest_console_command("ls -ld #{cache_directory}", 30.seconds)
+                execute_guest_console_command("ls -ld #{cache_directory}", 30.seconds)
               end
             end
             wait_for_guest_agent(30.seconds)
