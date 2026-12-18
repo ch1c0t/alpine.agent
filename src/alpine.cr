@@ -129,30 +129,29 @@ module Alpine
         end
       end
       
-      # Send the complete command through one ordered QMP input stream. Mixing
-      # xdotool text injection with QMP send-key calls can lose or reorder
-      # characters when the two input paths interleave.
+      # Send one character at a time. A single input-send-event batch can
+      # transition through key-down and key-up states too quickly for the guest
+      # keyboard driver to observe every character.
       private def type_guest_console_command(command : String) : Nil
-        events = Alpine::REPL.console_input_events(command).map do |event|
-          keycode, down = event
-          JSON.parse({
-            "type" => "key",
-            "data" => {
-              "down" => down,
-              "key" => {
-                "type" => "qcode",
-                "data" => keycode,
-              },
-            },
-          }.to_json)
+        command.each_char do |character|
+          keycodes = Alpine::REPL.console_keycodes(character)
+          send_guest_console_keycodes(keycodes, command)
         end
+      end
       
-        arguments = JSON.parse({"events" => events}.to_json).as_h
-        response = @vm.execute_qmp("input-send-event", arguments)
+      # QMP send-key holds a key (or modifier chord) for the requested duration,
+      # then releases it asynchronously. Wait beyond that interval before sending
+      # the next character so the guest sees distinct key presses.
+      private def send_guest_console_keycodes(keycodes : Array(String), command : String) : Nil
+        keys = keycodes.map { |keycode| {"type" => "qcode", "data" => keycode} }
+        arguments = JSON.parse({"keys" => keys, "hold-time" => 50}.to_json).as_h
+        response = @vm.execute_qmp("send-key", arguments)
       
         if error = response.as_h["error"]?
-          raise "QEMU rejected guest-console input for #{command.inspect}: #{error}"
+          raise "QEMU rejected guest-console input for #{command.inspect} (#{keycodes.inspect}): #{error}"
         end
+      
+        sleep 75.milliseconds
       end
       
       private def guest_agent_connected? : Bool
@@ -396,44 +395,27 @@ module Alpine
       steps
     end
     
-    # Build an ordered sequence of QEMU key-down/key-up events for the
-    # lowercase ASCII characters used by bootstrap commands. Keeping the whole
-    # command on the QMP input path avoids interleaving xdotool and QMP input.
-    def self.console_input_events(command : String) : Array(Tuple(String, Bool))
-      events = [] of Tuple(String, Bool)
-    
-      command.each_char do |character|
-        case character
-        when 'a'..'z', '0'..'9'
-          keycode = character.to_s
-          events << {keycode, true}
-          events << {keycode, false}
-        when ' '
-          events << {"spc", true}
-          events << {"spc", false}
-        when '-'
-          events << {"minus", true}
-          events << {"minus", false}
-        when '_'
-          events << {"shift", true}
-          events << {"minus", true}
-          events << {"minus", false}
-          events << {"shift", false}
-        when '/'
-          events << {"slash", true}
-          events << {"slash", false}
-        when '.'
-          events << {"dot", true}
-          events << {"dot", false}
-        when '='
-          events << {"equal", true}
-          events << {"equal", false}
-        else
-          raise ArgumentError.new("Unsupported guest-console character: #{character.inspect}")
-        end
+    # Map each supported bootstrap character to the QEMU key (or simultaneous
+    # modifier chord) required to produce it on the guest's US console layout.
+    def self.console_keycodes(character : Char) : Array(String)
+      case character
+      when 'a'..'z', '0'..'9'
+        [character.to_s]
+      when ' '
+        ["spc"]
+      when '-'
+        ["minus"]
+      when '_'
+        ["shift", "minus"]
+      when '/'
+        ["slash"]
+      when '.'
+        ["dot"]
+      when '='
+        ["equal"]
+      else
+        raise ArgumentError.new("Unsupported guest-console character: #{character.inspect}")
       end
-    
-      events
     end
     
     # Detect command failures in console output before treating a returned prompt
