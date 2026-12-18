@@ -65,36 +65,42 @@ def guest_provisioned? : Bool
 end
 
 private def execute_guest_console_command(command : String, timeout : Time::Span) : Nil
-  baseline_timestamp = @interaction.latest_ocr.timestamp
-  @interaction.type(command)
-  @vm.send_key("ret")
-  wait_for_guest_console_prompt(baseline_timestamp, command, timeout)
-end
-
-# The command line itself still contains the prompt that preceded it. Wait
-# for a newer OCR frame whose final non-empty line is the prompt again, rather
-# than matching that earlier prompt substring.
-private def wait_for_guest_console_prompt(
-  after_timestamp : Int64,
-  command : String,
-  timeout : Time::Span
-) : Nil
   deadline = Time.instant + timeout
+  region = XephyrContext::ScreenRegion.from_symbol(:third_quadrant)
+  triggered = false
   last_text = ""
 
   loop do
     remaining = deadline - Time.instant
     if remaining <= 0.seconds
-      raise "Timed out waiting for the guest shell prompt after #{command.inspect}. Last console output: #{last_text}"
+      raise "Timed out waiting for the guest shell prompt after #{command.inspect}. Last guest-console OCR: #{last_text}"
     end
 
-    result = @interaction.latest_ocr(remaining < 5.seconds ? remaining : 5.seconds)
-    if result.timestamp > after_timestamp
-      last_text = result.text
-      return if Alpine::REPL.guest_console_prompt?(last_text)
+    # wait_until sets the OCR region before yielding. An empty expected string
+    # means "return the next fresh OCR result", allowing the caller to apply
+    # its own prompt predicate to every frame in the guest-console region.
+    state = if triggered
+      @interaction.text_recognition.wait_until("", remaining, region)
+    else
+      @interaction.text_recognition.wait_until("", remaining, region) do
+        @interaction.type(command)
+        @vm.send_key("ret")
+        triggered = true
+      end
     end
 
-    sleep 100.milliseconds
+    remaining = deadline - Time.instant
+    if remaining <= 0.seconds
+      raise "Timed out waiting for the guest shell prompt after #{command.inspect}. Last guest-console OCR: #{last_text}"
+    end
+
+    result = @interaction.text_recognition.wait_for(state.timestamp, remaining, region)
+    if error = result.error
+      raise "Guest-console OCR failed after #{command.inspect}: #{error}"
+    end
+
+    last_text = result.text
+    return if Alpine::REPL.guest_console_prompt?(last_text)
   end
 end
 

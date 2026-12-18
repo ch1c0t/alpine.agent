@@ -23,11 +23,14 @@ def self.guest_agent_bootstrap_steps : Array(Tuple(String, Time::Span))
   ]
 end
 
-# The prompt must be the final non-empty line. A prompt substring in the
-# echoed command line is not evidence that the command has completed.
+# Recognize the live Alpine root prompt. OCR may misread the tilde in "~#",
+# and the cursor may appear as an underscore on the same or following line.
 def self.guest_console_prompt?(text : String) : Bool
-  line = text.lines.reverse_each.find { |candidate| !candidate.strip.empty? }
-  line ? line.gsub(/\s+/, "").ends_with?("~#") : false
+  line = text.lines.reverse_each
+    .map { |candidate| candidate.downcase.gsub(/\s+/, "").gsub(/[_█▏▎▌]+$/, "") }
+    .find { |candidate| !candidate.empty? }
+
+  !!(line && line.includes?("localhost") && line.ends_with?("#"))
 end
 
 def self.focus? : Bool

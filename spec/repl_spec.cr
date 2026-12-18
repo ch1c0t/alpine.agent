@@ -43,16 +43,24 @@ describe Alpine::REPL do
   end
 
   describe ".guest_console_prompt?" do
-    it "recognizes a root prompt at the end of the latest console output" do
+    it "recognizes the normal root prompt" do
       Alpine::REPL.guest_console_prompt?("setup complete\nlocalhost:~#").should be_true
     end
 
-    it "does not confuse the prompt in an echoed command with command completion" do
-      Alpine::REPL.guest_console_prompt?("localhost:~# apk add qemu-guest-agent").should be_false
+    it "recognizes the prompt from the captured Alpine console transcript" do
+      Alpine::REPL.guest_console_prompt?("udhcpc: lease of 10.0.2.15 obtained\nlocalhost :“# _").should be_true
     end
 
-    it "tolerates whitespace inserted by OCR" do
-      Alpine::REPL.guest_console_prompt?("localhost : ~ #").should be_true
+    it "recognizes a prompt when the cursor is reported on a separate line" do
+      Alpine::REPL.guest_console_prompt?("localhost :“#\n_").should be_true
+    end
+
+    it "does not confuse the prompt in an echoed command with command completion" do
+      Alpine::REPL.guest_console_prompt?("localhost:~# setup-interfaces -ar").should be_false
+    end
+
+    it "does not treat an arbitrary hash as a root prompt" do
+      Alpine::REPL.guest_console_prompt?("Starting service...\n#").should be_false
     end
   end
 end
