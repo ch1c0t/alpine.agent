@@ -85,14 +85,22 @@ private def execute_guest_console_command(command : String, timeout : Time::Span
     raise "Timed out waiting for the guest shell prompt after #{command.inspect}"
   end
 
-  # Match the actual prompt (or a command error), not merely "localhost".
-  # The hostname is already present in the echoed command line, so matching
-  # that substring can return before the command has finished. A predicate
-  # also lets TextRecognition inspect every frame without restarting its
-  # timestamp baseline and accidentally skipping the final prompt.
-  matcher = ->(text : String) { Alpine::REPL.guest_console_command_complete?(text) }
-  state = @interaction.text_recognition.wait_until(
-    "guest command completion",
+  # Match the actual root prompt and retain the exact OCR result that
+  # satisfied the predicate. A later wait_for(timestamp) may return a newer
+  # framebuffer, which can contain an intermediate screen rather than the
+  # prompt that completed this command.
+  matched_text : String? = nil
+  matcher = ->(recognized_text : String) {
+    if Alpine::REPL.guest_console_prompt?(recognized_text)
+      matched_text = recognized_text
+      true
+    else
+      false
+    end
+  }
+
+  @interaction.text_recognition.wait_until(
+    "guest root shell prompt",
     remaining,
     region,
     matcher
@@ -101,22 +109,10 @@ private def execute_guest_console_command(command : String, timeout : Time::Span
     @vm.send_key("ret")
   end
 
-  remaining = deadline - Time.instant
-  if remaining <= 0.seconds
-    raise "Timed out waiting for the guest shell prompt after #{command.inspect}"
-  end
-
-  result = @interaction.text_recognition.wait_for(state.timestamp, remaining, region)
-  if error = result.error
-    raise "Guest-console OCR failed after #{command.inspect}: #{error}"
-  end
-
-  text = result.text
-  if Alpine::REPL.guest_console_command_error?(text)
-    raise "Guest console command failed: #{command.inspect}. Last guest-console OCR: #{text}"
-  end
-  unless Alpine::REPL.guest_console_prompt?(text)
-    raise "Guest command completion was detected without a root shell prompt after #{command.inspect}. Last guest-console OCR: #{text}"
+  text = matched_text || raise "Guest-console wait returned without retaining the matched prompt after #{command.inspect}"
+  command_output = Alpine::REPL.guest_console_command_output(text)
+  if Alpine::REPL.guest_console_command_error?(command_output)
+    raise "Guest console command failed: #{command.inspect}. Command output: #{command_output}. Last guest-console OCR: #{text}"
   end
 
   text
