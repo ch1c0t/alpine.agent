@@ -70,8 +70,8 @@ describe Alpine::REPL do
     it "maps path punctuation and uses Shift+Minus for underscores" do
       Alpine::REPL.console_input_events("/._=").should eq([
         {"slash", true}, {"slash", false},
-        {"shift", true}, {"minus", true}, {"minus", false}, {"shift", false},
         {"dot", true}, {"dot", false},
+        {"shift", true}, {"minus", true}, {"minus", false}, {"shift", false},
         {"equal", true}, {"equal", false},
       ])
     end
