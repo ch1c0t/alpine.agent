@@ -10,7 +10,11 @@ def initialize
   else
     Log.info { "Booting Alpine from disk #{disks.first}" }
   end
+
   @vm = QEMU::VM.new(iso_path: iso_path, name: "Alpine")
   @interaction = QEMU::Interaction.new(@vm)
+  @bootstrap_mutex = Mutex.new
+  @bootstrap_running = false
+  @guest_provisioned = false
   @terminated = false
 end
