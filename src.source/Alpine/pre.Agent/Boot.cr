@@ -109,7 +109,10 @@ private def execute_guest_console_command(command : String, timeout : Time::Span
     @vm.send_key("ret")
   end
 
-  text = matched_text || raise "Guest-console wait returned without retaining the matched prompt after #{command.inspect}"
+  unless matched_text
+    raise "Guest-console wait returned without retaining the matched prompt after #{command.inspect}"
+  end
+  text = matched_text.not_nil!
   command_output = Alpine::REPL.guest_console_command_output(text)
   if Alpine::REPL.guest_console_command_error?(command_output)
     raise "Guest console command failed: #{command.inspect}. Command output: #{command_output}. Last guest-console OCR: #{text}"
