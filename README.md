@@ -70,8 +70,12 @@ signature verification remain enabled. Repository indexes may still need to
 be refreshed over the network.
 
 The console input is intentionally kept free of shell operators. Path
-separators, dots, and equals signs are sent with QEMU keycodes instead of
-relying on host-to-guest keyboard-layout translation.
+separators, dots, equals signs, digits, and underscores are sent with QEMU
+keycodes instead of relying on host-to-guest keyboard-layout translation.
+Underscores use a simultaneous QMP `shift` + `minus` chord (not a synthetic
+`shift-minus` key name). Bootstrap checks command output for common errors
+and verifies that `shared0` appears as a 9p mount in `/proc/mounts` before
+asking APK to use the cache.
 
 After the guest agent connects, all remaining guest commands use the
 structured QEMU Guest Agent execution API instead of simulated keyboard input.

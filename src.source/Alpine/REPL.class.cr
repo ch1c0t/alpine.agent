@@ -20,6 +20,7 @@ def self.guest_agent_bootstrap_steps(cache_directory : String? = nil) : Array(Tu
 
   if cache_directory
     steps << {"modprobe 9pnet_virtio", 30.seconds}
+    steps << {"ls -d /sys/module/9pnet_virtio", 10.seconds}
     steps << {"mkdir -p /mnt/shared", 30.seconds}
     steps << {"mount -t 9p -o trans=virtio shared0 /mnt/shared", 30.seconds}
     steps << {PackageCache.apk_add_command(cache_directory, ["qemu-guest-agent", "qemu-guest-agent-openrc"]), 180.seconds}
@@ -30,6 +31,51 @@ def self.guest_agent_bootstrap_steps(cache_directory : String? = nil) : Array(Tu
   steps << {"rc-update add qemu-guest-agent default", 30.seconds}
   steps << {"rc-service qemu-guest-agent start", 30.seconds}
   steps
+end
+
+# Return QEMU QKeyCodes for characters that are unreliable through
+# host-layout-aware text injection. Modifier keys are represented separately.
+def self.console_keycodes(character : Char) : Array(String)?
+  case character
+  when '/' then ["slash"]
+  when '.' then ["dot"]
+  when '_' then ["shift", "minus"]
+  when '=' then ["equal"]
+  when '0'..'9' then [character.to_s]
+  else nil
+  end
+end
+
+# Detect command failures in console output before treating a returned prompt
+# as successful completion. This prevents later bootstrap steps from running
+# after a failed module load, mount, or APK operation.
+def self.guest_console_command_error?(text : String) : Bool
+  normalized = text.downcase
+  [
+    "error:",
+    "not found",
+    "no such file or directory",
+    "does not exist",
+    "not a mountpoint",
+    "not a mount point",
+    "permission denied",
+    "operation not permitted",
+    "failed",
+    "unable to",
+    "can't ",
+    "cannot ",
+  ].any? { |message| normalized.includes?(message) }
+end
+
+# /proc/mounts records the source, mount point, and filesystem type. OCR can
+# misread the trailing zero in the source tag, so validate the latter fields.
+def self.guest_console_shared_mount?(text : String) : Bool
+  text.lines.any? do |line|
+    fields = line.split
+    fields.size >= 3 &&
+      fields[1] == PackageCache::MOUNT_POINT &&
+      fields[2] == "9p"
+  end
 end
 
 # Recognize the live Alpine root prompt. OCR may misread the tilde in "~#",

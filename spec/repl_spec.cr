@@ -25,6 +25,7 @@ describe Alpine::REPL do
         "setup-interfaces -ar",
         "setup-apkrepos -1c",
         "modprobe 9pnet_virtio",
+        "ls -d /sys/module/9pnet_virtio",
         "mkdir -p /mnt/shared",
         "mount -t 9p -o trans=virtio shared0 /mnt/shared",
         "apk --cache-dir /mnt/shared/alpine/apk-cache/v3.25/x86_64 --cache-predownload add qemu-guest-agent qemu-guest-agent-openrc",
@@ -52,7 +53,53 @@ describe Alpine::REPL do
 
     it "allows enough time for network setup, cache mounting, and package installation" do
       timeouts = Alpine::REPL.guest_agent_bootstrap_steps("/mnt/shared/alpine/apk-cache/v3.25/x86_64").map { |step| step[1] }
-      timeouts.should eq([120.seconds, 120.seconds, 30.seconds, 30.seconds, 30.seconds, 180.seconds, 30.seconds, 30.seconds])
+      timeouts.should eq([120.seconds, 120.seconds, 30.seconds, 10.seconds, 30.seconds, 30.seconds, 180.seconds, 30.seconds, 30.seconds])
+    end
+  end
+
+  describe ".console_keycodes" do
+    it "uses a simultaneous Shift+Minus chord to type an underscore" do
+      Alpine::REPL.console_keycodes('_').should eq(["shift", "minus"])
+    end
+
+    it "maps path punctuation and digits to valid QEMU keycodes" do
+      Alpine::REPL.console_keycodes('/').should eq(["slash"])
+      Alpine::REPL.console_keycodes('.').should eq(["dot"])
+      Alpine::REPL.console_keycodes('=').should eq(["equal"])
+      Alpine::REPL.console_keycodes('9').should eq(["9"])
+      Alpine::REPL.console_keycodes('0').should eq(["0"])
+    end
+
+    it "leaves ordinary lowercase letters and spaces to text injection" do
+      Alpine::REPL.console_keycodes('a').should be_nil
+      Alpine::REPL.console_keycodes(' ').should be_nil
+    end
+  end
+
+  describe ".guest_console_command_error?" do
+    it "recognizes module, mount, and APK failures from the guest console" do
+      [
+        "modprobe: module 9pnet_virtio not found in modules.dep",
+        "mount: mounting shared0 on /mnt/shared failed: No such file or directory",
+        "ERROR: Unable to setup the cache: No such file or directory",
+        "service qemu-guest-agent does not exist",
+      ].each do |output|
+        Alpine::REPL.guest_console_command_error?(output).should be_true
+      end
+    end
+
+    it "does not classify successful command output or a root prompt as failure" do
+      Alpine::REPL.guest_console_command_error?("localhost:~#").should be_false
+      Alpine::REPL.guest_console_command_error?("Updating repository indexes... done.").should be_false
+    end
+  end
+
+  describe ".guest_console_shared_mount?" do
+    it "requires the mount point and 9p filesystem in /proc/mounts" do
+      Alpine::REPL.guest_console_shared_mount?("shared0 /mnt/shared 9p rw,relatime 0 0").should be_true
+      Alpine::REPL.guest_console_shared_mount?("shared® /mnt/shared 9p rw,relatime 0 0").should be_true
+      Alpine::REPL.guest_console_shared_mount?("mount -t 9p -o trans=virtio shared0 /mnt/shared").should be_false
+      Alpine::REPL.guest_console_shared_mount?("").should be_false
     end
   end
 
