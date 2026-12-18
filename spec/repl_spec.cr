@@ -114,6 +114,26 @@ describe Alpine::REPL do
     end
   end
 
+  describe ".guest_console_command_complete?" do
+    it "does not mistake the hostname in an echoed command for completion" do
+      Alpine::REPL.guest_console_command_complete?(
+        "localhost:~# ls -d /sys/module/9pnet_virtio"
+      ).should be_false
+    end
+
+    it "recognizes a returned root prompt, including its cursor" do
+      Alpine::REPL.guest_console_command_complete?(
+        "localhost :“# _"
+      ).should be_true
+    end
+
+    it "recognizes command errors so bootstrap can fail immediately" do
+      Alpine::REPL.guest_console_command_complete?(
+        "modprobe: module 9pnet_virtio not found in modules.dep"
+      ).should be_true
+    end
+  end
+
   describe ".guest_console_prompt?" do
     it "recognizes the normal root prompt" do
       Alpine::REPL.guest_console_prompt?("setup complete\nlocalhost:~#").should be_true
