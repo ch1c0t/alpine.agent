@@ -16,8 +16,8 @@ module Alpine
       end
       
       # Provision the guest after the host REPL is available. The console is used
-      # only to install and start QEMU Guest Agent; all subsequent commands use the
-      # structured guest-exec protocol.
+      # only to configure networking, mount the persistent package cache, and
+      # install/start QEMU Guest Agent; all subsequent commands use guest-exec.
       def bootstrap : Bool
         should_bootstrap = @bootstrap_mutex.synchronize do
           if @bootstrap_running || @guest_provisioned
@@ -33,16 +33,30 @@ module Alpine
         begin
           unless guest_agent_connected?
             Log.info { "Configuring guest networking and installing QEMU Guest Agent" }
-            Alpine::REPL.guest_agent_bootstrap_steps.each do |step|
+            cache_directory = @package_cache.try(&.guest_directory)
+            Alpine::REPL.guest_agent_bootstrap_steps(cache_directory).each do |step|
               command, timeout = step
               Log.info { "Running guest console bootstrap step: #{command}" }
               execute_guest_console_command(command, timeout)
+      
+              if cache_directory && command.starts_with?("mount -t 9p ")
+                # The host creates this directory before QEMU starts. Listing it from
+                # the guest is a functional check that the 9p mount exposes the host
+                # share. Avoid parsing /proc/mounts through OCR: small path errors
+                # such as "/mt/shared" instead of "/mnt/shared" cause false failures.
+                Log.info { "Verifying that the guest can access the shared APK cache: #{cache_directory}" }
+                execute_guest_console_command("ls -ld #{cache_directory}", 30.seconds)
+              end
             end
             wait_for_guest_agent(30.seconds)
             execute_guest_command("true", 5.seconds)
           end
       
-          execute_guest_command("apk add font-terminus kbd", 180.seconds)
+          if cache = @package_cache
+            execute_guest_command(cache.apk_add_command(["font-terminus", "kbd"]), 180.seconds)
+          else
+            execute_guest_command("apk add font-terminus kbd", 180.seconds)
+          end
           execute_guest_command("setfont #{Alpine::REPL.font_path(32)}")
       
           @bootstrap_mutex.synchronize { @guest_provisioned = true }
@@ -71,44 +85,76 @@ module Alpine
         @bootstrap_mutex.synchronize { @guest_provisioned }
       end
       
-      private def execute_guest_console_command(command : String, timeout : Time::Span) : Nil
+      private def execute_guest_console_command(command : String, timeout : Time::Span) : String
         deadline = Time.instant + timeout
         region = XephyrContext::ScreenRegion.from_symbol(:third_quadrant)
-        triggered = false
-        last_text = ""
-      
-        loop do
-          remaining = deadline - Time.instant
-          if remaining <= 0.seconds
-            raise "Timed out waiting for the guest shell prompt after #{command.inspect}. Last guest-console OCR: #{last_text}"
-          end
-      
-          # wait_until sets the OCR region before yielding. An empty expected string
-          # means "return the next fresh OCR result", allowing the caller to apply
-          # its own prompt predicate to every frame in the guest-console region.
-          state = if triggered
-            @interaction.text_recognition.wait_until("", remaining, region)
-          else
-            @interaction.text_recognition.wait_until("", remaining, region) do
-              @interaction.type(command)
-              @vm.send_key("ret")
-              triggered = true
-            end
-          end
-      
-          remaining = deadline - Time.instant
-          if remaining <= 0.seconds
-            raise "Timed out waiting for the guest shell prompt after #{command.inspect}. Last guest-console OCR: #{last_text}"
-          end
-      
-          result = @interaction.text_recognition.wait_for(state.timestamp, remaining, region)
-          if error = result.error
-            raise "Guest-console OCR failed after #{command.inspect}: #{error}"
-          end
-      
-          last_text = result.text
-          return if Alpine::REPL.guest_console_prompt?(last_text)
+        # TextRecognition.wait_until starts its timeout before invoking the trigger.
+        # Guest-console input uses one QMP round-trip per character, so reserve up to
+        # one second per character for typing without stealing the command's wait time.
+        remaining = deadline - Time.instant + Alpine::REPL.guest_console_input_timeout(command)
+        if remaining <= 0.seconds
+          raise "Timed out waiting for the guest shell prompt after #{command.inspect}"
         end
+      
+        # Match the actual root prompt and retain the exact OCR result that
+        # satisfied the predicate. A later wait_for(timestamp) may return a newer
+        # framebuffer, which can contain an intermediate screen rather than the
+        # prompt that completed this command.
+        matched_text : String? = nil
+        matcher = ->(recognized_text : String) {
+          if Alpine::REPL.guest_console_prompt?(recognized_text)
+            matched_text = recognized_text
+            true
+          else
+            false
+          end
+        }
+      
+        @interaction.text_recognition.wait_until(
+          "guest root shell prompt after #{command.inspect}",
+          remaining,
+          region,
+          matcher
+        ) do
+          type_guest_console_command(command)
+          @vm.send_key("ret")
+        end
+      
+        unless matched_text
+          raise "Guest-console wait returned without retaining the matched prompt after #{command.inspect}"
+        end
+        text = matched_text.not_nil!
+        command_output = Alpine::REPL.guest_console_command_output(text)
+        if Alpine::REPL.guest_console_command_error?(command_output)
+          raise "Guest console command failed: #{command.inspect}. Command output: #{command_output}. Last guest-console OCR: #{text}"
+        end
+      
+        text
+      end
+      
+      # Send one character at a time. A single input-send-event batch can
+      # transition through key-down and key-up states too quickly for the guest
+      # keyboard driver to observe every character.
+      private def type_guest_console_command(command : String) : Nil
+        command.each_char do |character|
+          keycodes = Alpine::REPL.console_keycodes(character)
+          send_guest_console_keycodes(keycodes, command)
+        end
+      end
+      
+      # QMP send-key holds a key (or modifier chord) for the requested duration,
+      # then releases it asynchronously. Wait beyond that interval before sending
+      # the next character so the guest sees distinct key presses.
+      private def send_guest_console_keycodes(keycodes : Array(String), command : String) : Nil
+        keys = keycodes.map { |keycode| {"type" => "qcode", "data" => keycode} }
+        arguments = JSON.parse({"keys" => keys, "hold-time" => 50}.to_json).as_h
+        response = @vm.execute_qmp("send-key", arguments)
+      
+        if error = response.as_h["error"]?
+          raise "QEMU rejected guest-console input for #{command.inspect} (#{keycodes.inspect}): #{error}"
+        end
+      
+        sleep 75.milliseconds
       end
       
       private def guest_agent_connected? : Bool
@@ -163,6 +209,18 @@ module Alpine
         end
       
         @vm = QEMU::VM.new(iso_path: iso_path, name: "Alpine")
+        @package_cache = if iso_path
+          Alpine::PackageCache.for_iso(@vm.shared_path, iso_path)
+        else
+          nil
+        end
+      
+        if cache = @package_cache
+          Log.info { "Persistent Alpine APK cache: #{cache.host_directory}" }
+        else
+          Log.info { "Persistent Alpine APK cache is disabled for this boot source" }
+        end
+      
         @interaction = QEMU::Interaction.new(@vm)
         @bootstrap_mutex = Mutex.new
         @bootstrap_running = false
@@ -248,6 +306,62 @@ module Alpine
     end
   end
 
+  class PackageCache
+      MOUNT_POINT = "/mnt/shared"
+    
+      getter host_directory : String
+      getter guest_directory : String
+    
+      def self.iso_coordinates(iso_path : String) : Tuple(String, String)?
+        match = File.basename(iso_path).match(/\Aalpine-(?:virt|extended)-(\d+\.\d+\.\d+)-([a-z0-9_]+)\.iso\z/)
+        return nil unless match
+    
+        {match[1], match[2]}
+      end
+    
+      def self.relative_path(version : String, architecture : String) : String
+        match = version.match(/\A(\d+)\.(\d+)(?:\.\d+)?\z/)
+        raise ArgumentError.new("Invalid Alpine version: #{version.inspect}") unless match
+        raise ArgumentError.new("Invalid Alpine architecture: #{architecture.inspect}") unless architecture.matches?(/\A[a-z0-9_]+\z/)
+    
+        architecture_directory = architecture
+        File.join("alpine", "apk-cache", "v#{match[1]}.#{match[2]}", architecture_directory)
+      end
+    
+      def self.for_iso(shared_path : String, iso_path : String) : PackageCache?
+        coordinates = iso_coordinates(iso_path)
+        return nil unless coordinates
+    
+        new(shared_path, coordinates[0], coordinates[1])
+      end
+    
+      def self.apk_add_command(cache_directory : String, packages : Array(String)) : String
+        unless cache_directory.starts_with?("#{MOUNT_POINT}/")
+          raise ArgumentError.new("APK cache directory must be inside #{MOUNT_POINT}")
+        end
+    
+        raise ArgumentError.new("At least one APK package must be provided") if packages.empty?
+        packages.each do |package|
+          unless package.matches?(/\A[a-z0-9][a-z0-9-]*\z/)
+            raise ArgumentError.new("Invalid APK package name: #{package.inspect}")
+          end
+        end
+    
+        "apk --cache-dir #{cache_directory} --cache-predownload add #{packages.join(" ")}"
+      end
+    
+      def initialize(shared_path : String, version : String, architecture : String)
+        relative_path = self.class.relative_path(version, architecture)
+        @host_directory = File.join(shared_path, relative_path)
+        @guest_directory = File.join(MOUNT_POINT, relative_path)
+        Dir.mkdir_p(@host_directory)
+      end
+    
+      def apk_add_command(packages : Array(String)) : String
+        self.class.apk_add_command(@guest_directory, packages)
+      end
+  end
+
   class REPL
     FOCUS_ENV = "ALPINE_AGENT_REPL_FOCUS"
     
@@ -261,27 +375,120 @@ module Alpine
       "/usr/share/consolefonts/ter-1#{height}n.psf.gz"
     end
     
-    # Keep console input to lowercase letters, digits, spaces, and hyphens. Each
-    # command is sent separately because shell operators and punctuation are
-    # especially vulnerable to host/guest keyboard-layout translation.
-    def self.guest_agent_bootstrap_steps : Array(Tuple(String, Time::Span))
-      [
+    # Keep console input free of shell operators. Characters whose guest-console
+    # key positions are commonly layout-sensitive are sent as QEMU keycodes.
+    def self.guest_agent_bootstrap_steps(cache_directory : String? = nil) : Array(Tuple(String, Time::Span))
+      steps = [
         {"setup-interfaces -ar", 120.seconds},
         {"setup-apkrepos -1c", 120.seconds},
-        {"apk add qemu-guest-agent qemu-guest-agent-openrc", 180.seconds},
-        {"rc-update add qemu-guest-agent default", 30.seconds},
-        {"rc-service qemu-guest-agent start", 30.seconds},
       ]
+    
+      if cache_directory
+        steps << {"modprobe 9pnet_virtio", 30.seconds}
+        steps << {"ls -d /sys/module/9pnet_virtio", 10.seconds}
+        steps << {"mkdir -p /mnt/shared", 30.seconds}
+        steps << {"mount -t 9p -o trans=virtio shared0 /mnt/shared", 30.seconds}
+        steps << {PackageCache.apk_add_command(cache_directory, ["qemu-guest-agent", "qemu-guest-agent-openrc"]), 180.seconds}
+      else
+        steps << {"apk add qemu-guest-agent qemu-guest-agent-openrc", 180.seconds}
+      end
+    
+      steps << {"rc-update add qemu-guest-agent default", 30.seconds}
+      steps << {"rc-service qemu-guest-agent start", 30.seconds}
+      steps
     end
     
-    # Recognize the live Alpine root prompt. OCR may misread the tilde in "~#",
-    # and the cursor may appear as an underscore on the same or following line.
+    # Map each supported bootstrap character to the QEMU key (or simultaneous
+    # modifier chord) required to produce it on the guest's US console layout.
+    def self.console_keycodes(character : Char) : Array(String)
+      case character
+      when 'a'..'z', '0'..'9'
+        [character.to_s]
+      when ' '
+        ["spc"]
+      when '-'
+        ["minus"]
+      when '_'
+        ["shift", "minus"]
+      when '/'
+        ["slash"]
+      when '.'
+        ["dot"]
+      when '='
+        ["equal"]
+      else
+        raise ArgumentError.new("Unsupported guest-console character: #{character.inspect}")
+      end
+    end
+    
+    # wait_until counts the trigger duration against its timeout. Since typing is
+    # performed as individual QMP key presses, reserve a conservative input budget.
+    def self.guest_console_input_timeout(command : String) : Time::Span
+      command.size.seconds
+    end
+    
+    # Detect command failures in console output before treating a returned prompt
+    # as successful completion. This prevents later bootstrap steps from running
+    # after a failed module load, mount, or APK operation.
+    def self.guest_console_command_error?(text : String) : Bool
+      normalized = text.downcase
+      [
+        "error:",
+        "not found",
+        "no such file or directory",
+        "does not exist",
+        "not a mountpoint",
+        "not a mount point",
+        "permission denied",
+        "operation not permitted",
+        "failed",
+        "unable to",
+        "can't ",
+        "cannot ",
+      ].any? { |message| normalized.includes?(message) }
+    end
+    
+    # Normalize OCR text from one console line. The blinking cursor may be
+    # reported as an underscore (or a block) on the same or following line.
+    private def self.normalized_guest_console_line(line : String) : String
+      line.downcase.gsub(/\s+/, "").gsub(/[_█▏▎▌]+$/, "")
+    end
+    
+    # Recognize the live Alpine root prompt. OCR may misread the tilde in "~#".
     def self.guest_console_prompt?(text : String) : Bool
       line = text.lines.reverse_each
-        .map { |candidate| candidate.downcase.gsub(/\s+/, "").gsub(/[_█▏▎▌]+$/, "") }
+        .map { |candidate| normalized_guest_console_line(candidate) }
         .find { |candidate| !candidate.empty? }
     
       !!(line && line.includes?("localhost") && line.ends_with?("#"))
+    end
+    
+    # Return only the output belonging to the latest command. The console keeps
+    # previous commands and errors visible, so scanning the whole OCR region can
+    # mistake an old "not found" message for a failure of the current command.
+    def self.guest_console_command_output(text : String) : String
+      lines = text.lines
+      prompt_index = lines.rindex do |candidate|
+        normalized = normalized_guest_console_line(candidate)
+        normalized.includes?("localhost") && normalized.ends_with?("#")
+      end
+      return "" unless prompt_index
+    
+      command_index = lines[0...prompt_index].rindex do |candidate|
+        normalized = normalized_guest_console_line(candidate)
+        normalized.includes?("localhost") &&
+          normalized.includes?("#") &&
+          !normalized.ends_with?("#")
+      end
+      return "" unless command_index
+    
+      lines[(command_index + 1)...prompt_index].join("\n").strip
+    end
+    
+    # Command completion means that the shell prompt has returned. Errors are
+    # inspected separately, restricted to the output after the latest command.
+    def self.guest_console_command_complete?(text : String) : Bool
+      guest_console_prompt?(text)
     end
     
     def self.focus? : Bool

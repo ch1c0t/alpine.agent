@@ -19,7 +19,22 @@ describe Alpine::REPL do
   end
 
   describe ".guest_agent_bootstrap_steps" do
-    it "configures networking, mirrors, the agent package, and the service in order" do
+    it "configures networking, mounts the shared cache, installs the agent, and starts its service in order" do
+      commands = Alpine::REPL.guest_agent_bootstrap_steps("/mnt/shared/alpine/apk-cache/v3.25/x86_64").map { |step| step[0] }
+      commands.should eq([
+        "setup-interfaces -ar",
+        "setup-apkrepos -1c",
+        "modprobe 9pnet_virtio",
+        "ls -d /sys/module/9pnet_virtio",
+        "mkdir -p /mnt/shared",
+        "mount -t 9p -o trans=virtio shared0 /mnt/shared",
+        "apk --cache-dir /mnt/shared/alpine/apk-cache/v3.25/x86_64 --cache-predownload add qemu-guest-agent qemu-guest-agent-openrc",
+        "rc-update add qemu-guest-agent default",
+        "rc-service qemu-guest-agent start",
+      ])
+    end
+
+    it "keeps the no-cache fallback available for unrecognized boot images" do
       commands = Alpine::REPL.guest_agent_bootstrap_steps.map { |step| step[0] }
       commands.should eq([
         "setup-interfaces -ar",
@@ -30,15 +45,125 @@ describe Alpine::REPL do
       ])
     end
 
-    it "uses only lowercase letters, digits, spaces, and hyphens for simulated console input" do
-      Alpine::REPL.guest_agent_bootstrap_steps.each do |command, _timeout|
-        command.matches?(/\A[a-z0-9 -]+\z/).should be_true
+    it "uses only supported punctuation and shell-safe characters for simulated console input" do
+      Alpine::REPL.guest_agent_bootstrap_steps("/mnt/shared/alpine/apk-cache/v3.25/x86_64").each do |command, _timeout|
+        command.matches?(/\A[a-z0-9_\/.= -]+\z/).should be_true
       end
     end
 
-    it "allows enough time for network setup and package installation" do
-      timeouts = Alpine::REPL.guest_agent_bootstrap_steps.map { |step| step[1] }
-      timeouts.should eq([120.seconds, 120.seconds, 180.seconds, 30.seconds, 30.seconds])
+    it "allows enough time for network setup, cache mounting, and package installation" do
+      timeouts = Alpine::REPL.guest_agent_bootstrap_steps("/mnt/shared/alpine/apk-cache/v3.25/x86_64").map { |step| step[1] }
+      timeouts.should eq([120.seconds, 120.seconds, 30.seconds, 10.seconds, 30.seconds, 30.seconds, 180.seconds, 30.seconds, 30.seconds])
+    end
+  end
+
+  describe ".console_keycodes" do
+    it "maps lowercase letters, digits, spaces, and hyphens to individual QEMU keys" do
+      Alpine::REPL.console_keycodes('a').should eq(["a"])
+      Alpine::REPL.console_keycodes('9').should eq(["9"])
+      Alpine::REPL.console_keycodes(' ').should eq(["spc"])
+      Alpine::REPL.console_keycodes('-').should eq(["minus"])
+    end
+
+    it "maps path punctuation and uses a simultaneous Shift+Minus chord for underscores" do
+      Alpine::REPL.console_keycodes('/').should eq(["slash"])
+      Alpine::REPL.console_keycodes('.').should eq(["dot"])
+      Alpine::REPL.console_keycodes('_').should eq(["shift", "minus"])
+      Alpine::REPL.console_keycodes('=').should eq(["equal"])
+    end
+
+    it "rejects characters without an explicit QEMU key mapping" do
+      expect_raises(ArgumentError) do
+        Alpine::REPL.console_keycodes('$')
+      end
+    end
+
+    it "can map every character in the cache-enabled bootstrap commands" do
+      Alpine::REPL.guest_agent_bootstrap_steps("/mnt/shared/alpine/apk-cache/v3.25/x86_64").each do |command, _timeout|
+        command.each_char do |character|
+          Alpine::REPL.console_keycodes(character).should_not be_empty
+        end
+      end
+    end
+  end
+
+  describe ".guest_console_input_timeout" do
+    it "reserves typing time for every guest-console character" do
+      command = "ls -ld /mnt/shared/alpine/apk-cache/v3.25/x86_64"
+      Alpine::REPL.guest_console_input_timeout(command).should eq(command.size.seconds)
+    end
+  end
+
+  describe ".guest_console_command_error?" do
+    it "recognizes module, mount, and APK failures from the guest console" do
+      [
+        "modprobe: module 9pnet_virtio not found in modules.dep",
+        "mount: mounting shared0 on /mnt/shared failed: No such file or directory",
+        "ERROR: Unable to setup the cache: No such file or directory",
+        "service qemu-guest-agent does not exist",
+      ].each do |output|
+        Alpine::REPL.guest_console_command_error?(output).should be_true
+      end
+    end
+
+    it "does not classify successful command output or a root prompt as failure" do
+      Alpine::REPL.guest_console_command_error?("localhost:~#").should be_false
+      Alpine::REPL.guest_console_command_error?("Updating repository indexes... done.").should be_false
+    end
+
+    it "recognizes when the host-created cache directory is not visible in the guest" do
+      Alpine::REPL.guest_console_command_error?(
+        "ls: /mnt/shared/alpine/apk-cache/v3.25/x86_64: No such file or directory"
+      ).should be_true
+      Alpine::REPL.guest_console_command_error?(
+        "drwxr-xr-x 2 root root 4096 /mnt/shared/alpine/apk-cache/v3.25/x86_64"
+      ).should be_false
+    end
+  end
+
+  describe ".guest_console_command_complete?" do
+    it "does not mistake the hostname in an echoed command for completion" do
+      Alpine::REPL.guest_console_command_complete?(
+        "localhost:~# ls -d /sys/module/9pnet_virtio"
+      ).should be_false
+    end
+
+    it "recognizes a returned root prompt, including its cursor" do
+      Alpine::REPL.guest_console_command_complete?(
+        "localhost :“# _"
+      ).should be_true
+    end
+
+    it "waits for the root prompt even when command output reports an error" do
+      Alpine::REPL.guest_console_command_complete?(
+        "modprobe: module 9pnet_virtio not found in modules.dep"
+      ).should be_false
+      Alpine::REPL.guest_console_command_complete?(
+        "modprobe: module 9pnet_virtio not found in modules.dep\nlocalhost:~#"
+      ).should be_true
+    end
+  end
+
+  describe ".guest_console_command_output" do
+    it "extracts only the output after the latest echoed command" do
+      output = Alpine::REPL.guest_console_command_output(
+        "localhost:~# old-command\n-sh: old-command: not found\n" +
+        "localhost:~# ls -d /sys/module/9pnet_virtio\n" +
+        "/sys/module/9pnet_virtio\nlocalhost:~#"
+      )
+
+      output.should eq("/sys/module/9pnet_virtio")
+      Alpine::REPL.guest_console_command_error?(output).should be_false
+    end
+
+    it "keeps errors from the current command but ignores older errors" do
+      output = Alpine::REPL.guest_console_command_output(
+        "localhost:~# old-command\n-sh: old-command: not found\n" +
+        "localhost:~# ls -d /sys/module/missing\n" +
+        "ls: /sys/module/missing: No such file or directory\nlocalhost:~#"
+      )
+
+      Alpine::REPL.guest_console_command_error?(output).should be_true
     end
   end
 

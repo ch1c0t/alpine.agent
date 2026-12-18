@@ -30,8 +30,8 @@ bundle exec rake
 ./bin/alpine.agent boot
 ~~~
 
-The current default ISO lookup checks
-~/Downloads/ISOs/alpine-extended-3.24.2-x86_64.iso. When it is absent, the
+The default ISO lookup checks
+~/Downloads/ISOs/alpine-virt-3.25.1-x86_64.iso. When it is absent, the
 agent falls back to regular, non-empty files under ./disks/ and QEMU attaches
 those disk files. The default ISO and disk selection are intentionally simple
 at this stage; explicit ISO and disk selection will be added separately.
@@ -40,41 +40,67 @@ After root login, the host alpine REPL starts immediately. Guest provisioning
 runs in the background, so DNS, mirror discovery, or package installation
 failures do not prevent entering or using the host REPL.
 
-Provisioning enters each guest-console command separately and waits until a
-new OCR frame ends with the root shell prompt before entering the next one.
-OCR is restricted to the bottom-left screen quadrant containing the guest
-console. The prompt detector tolerates whitespace, a misread tilde, and the
-blinking cursor appearing as an underscore. This prevents prompt detection
-from depending on full-screen BIOS text or an exact OCR rendering of the prompt.
+Provisioning configures networking, mounts the QEMU 9p shared directory
+(tag `shared0`) at `/mnt/shared`, and installs QEMU Guest Agent. The
+`9pnet_virtio` kernel module is loaded before mounting. The mount is performed
+before the agent package is installed so the package manager can use the
+persistent host-side APK cache even on the first boot.
 
-The console input is intentionally restricted to lowercase letters, digits,
-spaces, and hyphens:
+For an ISO whose filename identifies its Alpine release and architecture, the
+cache lives in the QEMU shared directory under:
 
-1. setup-interfaces -ar configures the first available network interface with
-   DHCP and restarts networking.
-2. setup-apkrepos -1c configures Alpine main and community repositories.
-3. apk add qemu-guest-agent qemu-guest-agent-openrc installs QEMU Guest Agent.
-4. rc-update add qemu-guest-agent default enables the service.
-5. rc-service qemu-guest-agent start starts the service.
+~~~text
+alpine/apk-cache/v3.25/x86_64/
+~~~
 
-After the guest agent connects, the bootstrap verifies that it can execute a
-guest command. All remaining guest commands use the structured QEMU Guest
-Agent execution API instead of simulated keyboard input.
+The path is partitioned by Alpine minor release and architecture. It is
+therefore safe to retain package archives for more than one Alpine release or
+guest architecture in the same host shared directory. The default ISO uses
+Alpine 3.25 on x86_64; other recognized ISO names get their own cache
+directory. Disk boots and ISO names that do not identify a release and
+architecture continue to install packages without the persistent cache.
 
-The remaining provisioning installs font-terminus and kbd, then applies the
-initial ter-132n Terminus console font.
+APK receives `--cache-dir` and `--cache-predownload` for QEMU Guest Agent,
+its dependencies, `font-terminus`, and `kbd`. The first boot downloads
+missing archives into the host cache. On later boots, APK can reuse a cached
+archive when it matches the package selected from the configured repository
+indexes; if the repository publishes a different package version or digest,
+APK downloads and caches that package instead. Normal repository and package
+signature verification remain enabled. Repository indexes may still need to
+be refreshed over the network.
 
-The default Extended ISO boots diskless. Package installations and runlevel
-changes made in that live guest are not persisted across reboots, so this
-bootstrap runs again on each fresh ISO boot. Persistence through Alpine LBU
-or a custom ISO is not configured yet.
+The console input is intentionally kept free of shell operators. Every
+character is sent with QMP `send-key` using an explicit QEMU keycode; no
+host-side `xdotool` text injection is mixed into the command. Each QMP call
+presses only one character (or a simultaneous modifier chord), holds it for
+50 ms, and waits 75 ms before sending the next one. This pacing gives the guest
+keyboard driver time to observe each press and release. Spaces, lowercase
+letters, digits, path punctuation, and hyphens are mapped explicitly.
+Underscores are emitted as a Shift+Minus key chord. Bootstrap checks
+command output for common errors and verifies that the host-created cache
+directory is visible inside the guest through the 9p mount before asking APK
+to use the cache. This functional check avoids relying on exact OCR
+transcription of `/proc/mounts` paths.
+
+After the guest agent connects, all remaining guest commands use the
+structured QEMU Guest Agent execution API instead of simulated keyboard input.
+
+The remaining provisioning installs font-terminus and kbd from the shared
+cache, then applies the initial ter-132n Terminus console font.
+
+The default Virt ISO boots diskless. Package installations and runlevel changes
+made in that live guest are not persisted across reboots, but the package cache
+in the host shared directory is persistent. This means QEMU Guest Agent is
+still installed on each boot, while its package archive and dependencies can be
+reused. Persistence of the guest's installed state through Alpine LBU or a
+custom ISO is not configured yet.
 
 The REPL provides:
 
 - ocr — recognize text in the latest captured guest display frame.
 - bootstrap — retry guest provisioning after a failure.
 - font <height> — change the guest console font height in pixels. Supported
-  heights are 12, 14, 16, 18, 20, 22, 24, 28, and 32. For example, font 16
+  heights are 12, 14, 16, 18, 20, 22, 24, 28, 32. For example, font 16
   selects ter-116n, and font 32 selects ter-132n. Font changes are executed
   through QEMU Guest Agent.
 

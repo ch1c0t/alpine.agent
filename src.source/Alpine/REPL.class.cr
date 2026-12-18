@@ -10,27 +10,120 @@ def self.font_path(height : Int32) : String
   "/usr/share/consolefonts/ter-1#{height}n.psf.gz"
 end
 
-# Keep console input to lowercase letters, digits, spaces, and hyphens. Each
-# command is sent separately because shell operators and punctuation are
-# especially vulnerable to host/guest keyboard-layout translation.
-def self.guest_agent_bootstrap_steps : Array(Tuple(String, Time::Span))
-  [
+# Keep console input free of shell operators. Characters whose guest-console
+# key positions are commonly layout-sensitive are sent as QEMU keycodes.
+def self.guest_agent_bootstrap_steps(cache_directory : String? = nil) : Array(Tuple(String, Time::Span))
+  steps = [
     {"setup-interfaces -ar", 120.seconds},
     {"setup-apkrepos -1c", 120.seconds},
-    {"apk add qemu-guest-agent qemu-guest-agent-openrc", 180.seconds},
-    {"rc-update add qemu-guest-agent default", 30.seconds},
-    {"rc-service qemu-guest-agent start", 30.seconds},
   ]
+
+  if cache_directory
+    steps << {"modprobe 9pnet_virtio", 30.seconds}
+    steps << {"ls -d /sys/module/9pnet_virtio", 10.seconds}
+    steps << {"mkdir -p /mnt/shared", 30.seconds}
+    steps << {"mount -t 9p -o trans=virtio shared0 /mnt/shared", 30.seconds}
+    steps << {PackageCache.apk_add_command(cache_directory, ["qemu-guest-agent", "qemu-guest-agent-openrc"]), 180.seconds}
+  else
+    steps << {"apk add qemu-guest-agent qemu-guest-agent-openrc", 180.seconds}
+  end
+
+  steps << {"rc-update add qemu-guest-agent default", 30.seconds}
+  steps << {"rc-service qemu-guest-agent start", 30.seconds}
+  steps
 end
 
-# Recognize the live Alpine root prompt. OCR may misread the tilde in "~#",
-# and the cursor may appear as an underscore on the same or following line.
+# Map each supported bootstrap character to the QEMU key (or simultaneous
+# modifier chord) required to produce it on the guest's US console layout.
+def self.console_keycodes(character : Char) : Array(String)
+  case character
+  when 'a'..'z', '0'..'9'
+    [character.to_s]
+  when ' '
+    ["spc"]
+  when '-'
+    ["minus"]
+  when '_'
+    ["shift", "minus"]
+  when '/'
+    ["slash"]
+  when '.'
+    ["dot"]
+  when '='
+    ["equal"]
+  else
+    raise ArgumentError.new("Unsupported guest-console character: #{character.inspect}")
+  end
+end
+
+# wait_until counts the trigger duration against its timeout. Since typing is
+# performed as individual QMP key presses, reserve a conservative input budget.
+def self.guest_console_input_timeout(command : String) : Time::Span
+  command.size.seconds
+end
+
+# Detect command failures in console output before treating a returned prompt
+# as successful completion. This prevents later bootstrap steps from running
+# after a failed module load, mount, or APK operation.
+def self.guest_console_command_error?(text : String) : Bool
+  normalized = text.downcase
+  [
+    "error:",
+    "not found",
+    "no such file or directory",
+    "does not exist",
+    "not a mountpoint",
+    "not a mount point",
+    "permission denied",
+    "operation not permitted",
+    "failed",
+    "unable to",
+    "can't ",
+    "cannot ",
+  ].any? { |message| normalized.includes?(message) }
+end
+
+# Normalize OCR text from one console line. The blinking cursor may be
+# reported as an underscore (or a block) on the same or following line.
+private def self.normalized_guest_console_line(line : String) : String
+  line.downcase.gsub(/\s+/, "").gsub(/[_█▏▎▌]+$/, "")
+end
+
+# Recognize the live Alpine root prompt. OCR may misread the tilde in "~#".
 def self.guest_console_prompt?(text : String) : Bool
   line = text.lines.reverse_each
-    .map { |candidate| candidate.downcase.gsub(/\s+/, "").gsub(/[_█▏▎▌]+$/, "") }
+    .map { |candidate| normalized_guest_console_line(candidate) }
     .find { |candidate| !candidate.empty? }
 
   !!(line && line.includes?("localhost") && line.ends_with?("#"))
+end
+
+# Return only the output belonging to the latest command. The console keeps
+# previous commands and errors visible, so scanning the whole OCR region can
+# mistake an old "not found" message for a failure of the current command.
+def self.guest_console_command_output(text : String) : String
+  lines = text.lines
+  prompt_index = lines.rindex do |candidate|
+    normalized = normalized_guest_console_line(candidate)
+    normalized.includes?("localhost") && normalized.ends_with?("#")
+  end
+  return "" unless prompt_index
+
+  command_index = lines[0...prompt_index].rindex do |candidate|
+    normalized = normalized_guest_console_line(candidate)
+    normalized.includes?("localhost") &&
+      normalized.includes?("#") &&
+      !normalized.ends_with?("#")
+  end
+  return "" unless command_index
+
+  lines[(command_index + 1)...prompt_index].join("\n").strip
+end
+
+# Command completion means that the shell prompt has returned. Errors are
+# inspected separately, restricted to the output after the latest command.
+def self.guest_console_command_complete?(text : String) : Bool
+  guest_console_prompt?(text)
 end
 
 def self.focus? : Bool
