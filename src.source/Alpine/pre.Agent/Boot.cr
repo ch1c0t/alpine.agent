@@ -131,16 +131,21 @@ private def type_guest_console_command(command : String) : Nil
 
     if keycodes
       segment = buffer.to_s
-      @interaction.type(segment) unless segment.empty?
+      # Keep xdotool text injection slow enough for the guest console to
+      # consume every character before switching input mechanisms.
+      @interaction.type(segment, 40) unless segment.empty?
       buffer = String::Builder.new
       send_guest_console_keycodes(keycodes)
+      # QMP schedules key-up events asynchronously. Do not overlap them with
+      # the next xdotool segment.
+      sleep 60.milliseconds
     else
       buffer << character
     end
   end
 
   segment = buffer.to_s
-  @interaction.type(segment) unless segment.empty?
+  @interaction.type(segment, 40) unless segment.empty?
 end
 
 # QMP's send-key command accepts a list of keys pressed at the same time.
@@ -148,7 +153,9 @@ end
 # not a valid QKeyCode and is silently ignored by the older one-key helper.
 private def send_guest_console_keycodes(keycodes : Array(String)) : Nil
   keys = keycodes.map { |keycode| {"type" => "qcode", "data" => keycode} }
-  arguments = JSON.parse({"keys" => keys}.to_json).as_h
+  # QMP defaults to holding keys for 100 ms. Use an explicit hold time
+  # so the delay before the next text segment is predictable.
+  arguments = JSON.parse({"keys" => keys, "hold-time" => 50}.to_json).as_h
   response = @vm.execute_qmp("send-key", arguments)
 
   if error = response.as_h["error"]?
