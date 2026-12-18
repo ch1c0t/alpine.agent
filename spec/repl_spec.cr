@@ -46,7 +46,7 @@ describe Alpine::REPL do
 
     it "uses only supported punctuation and shell-safe characters for simulated console input" do
       Alpine::REPL.guest_agent_bootstrap_steps("/mnt/shared/alpine/apk-cache/v3.25/x86_64").each do |command, _timeout|
-        command.matches?(/\A[a-z0-9_/.= -]+\z/).should be_true
+        command.matches?(/\A[a-z0-9_\/.= -]+\z/).should be_true
       end
     end
 
