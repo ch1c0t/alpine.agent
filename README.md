@@ -42,9 +42,12 @@ failures do not prevent entering or using the host REPL.
 
 Provisioning enters each guest-console command separately and waits until a
 new OCR frame ends with the root shell prompt before entering the next one.
-This prevents the shell from interpreting a damaged combination of commands
-when host and guest keyboard layouts translate punctuation differently. The
-console input is intentionally restricted to lowercase letters, digits,
+OCR is restricted to the bottom-left screen quadrant containing the guest
+console. The prompt detector tolerates whitespace, a misread tilde, and the
+blinking cursor appearing as an underscore. This prevents prompt detection
+from depending on full-screen BIOS text or an exact OCR rendering of the prompt.
+
+The console input is intentionally restricted to lowercase letters, digits,
 spaces, and hyphens:
 
 1. setup-interfaces -ar configures the first available network interface with
