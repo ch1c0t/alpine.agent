@@ -67,17 +67,6 @@ def self.guest_console_command_error?(text : String) : Bool
   ].any? { |message| normalized.includes?(message) }
 end
 
-# /proc/mounts records the source, mount point, and filesystem type. OCR can
-# misread the trailing zero in the source tag, so validate the latter fields.
-def self.guest_console_shared_mount?(text : String) : Bool
-  text.lines.any? do |line|
-    fields = line.split
-    fields.size >= 3 &&
-      fields[1] == PackageCache::MOUNT_POINT &&
-      fields[2] == "9p"
-  end
-end
-
 # Recognize the live Alpine root prompt. OCR may misread the tilde in "~#",
 # and the cursor may appear as an underscore on the same or following line.
 def self.guest_console_prompt?(text : String) : Bool
