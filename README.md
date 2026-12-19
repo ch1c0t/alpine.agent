@@ -30,11 +30,21 @@ bundle exec rake
 ./bin/alpine.agent boot
 ~~~
 
-The default ISO lookup checks
-~/Downloads/ISOs/alpine-virt-3.25.1-x86_64.iso. When it is absent, the
-agent falls back to regular, non-empty files under ./disks/ and QEMU attaches
-those disk files. The default ISO and disk selection are intentionally simple
-at this stage; explicit ISO and disk selection will be added separately.
+By default, the agent checks
+~/Downloads/ISOs/alpine-virt-3.25.1-x86_64.iso. Override that choice with
+the ALPINE_AGENT_ISO environment variable, using an absolute path or a path
+relative to the current working directory:
+
+~~~sh
+ALPINE_AGENT_ISO="$HOME/Downloads/ISOs/alpine-virt-3.24.2-x86_64.iso" ./bin/alpine.agent boot
+~~~
+
+An explicitly configured path must refer to an existing, non-empty file;
+otherwise startup fails with an error instead of silently booting a disk.
+When ALPINE_AGENT_ISO is unset and the default ISO is absent, the agent falls
+back to regular, non-empty files under ./disks/ and QEMU attaches those disk
+files. The APK cache is selected from the chosen ISO filename when it identifies
+an Alpine release and architecture.
 
 After root login, the host alpine REPL starts immediately. Guest provisioning
 runs in the background, so DNS, mirror discovery, or package installation

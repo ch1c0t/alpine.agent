@@ -1,12 +1,11 @@
 def initialize
-  iso = File.expand_path(File.join(ENV.fetch("HOME"), "Downloads", "ISOs", "alpine-virt-3.25.1-x86_64.iso"))
-  iso_path = File.file?(iso) && File.size(iso) > 0 ? iso : nil
+  iso_path = Alpine::Agent.iso_path
   disks = Dir.exists?("./disks") ? Dir.glob("./disks/*").select { |path| File.file?(path) && File.size(path) > 0 }.sort : [] of String
 
   if iso_path
     Log.info { "Booting Alpine ISO from #{iso_path}" }
   elsif disks.empty?
-    raise "Alpine ISO not found at #{iso}; no non-empty virtual disks found in ./disks"
+    raise "Alpine ISO not found at #{Alpine::Agent.default_iso_path}; no non-empty virtual disks found in ./disks. Set #{Alpine::Agent::ISO_ENV} to select another ISO."
   else
     Log.info { "Booting Alpine from disk #{disks.first}" }
   end
