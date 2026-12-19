@@ -315,6 +315,9 @@ module Alpine
       end
     end
     
+    @vm : QEMU::VM
+    @interaction : QEMU::Interaction
+    
     getter vm : QEMU::VM
     getter interaction : QEMU::Interaction
     getter run : Alpine::Run
