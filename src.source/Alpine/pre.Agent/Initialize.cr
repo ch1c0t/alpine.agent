@@ -12,28 +12,39 @@ def initialize
     else
       Log.info { "Booting Alpine from disk #{disks.first}" }
     end
-
-    @run.set_boot_source(iso_path, iso_path ? [] of String : disks)
-    @vm = QEMU::VM.new(iso_path: iso_path, name: "Alpine")
-    @package_cache = if iso_path
-      Alpine::PackageCache.for_iso(@vm.shared_path, iso_path)
-    else
-      nil
-    end
-
-    if cache = @package_cache
-      Log.info { "Persistent Alpine APK cache: #{cache.host_directory}" }
-    else
-      Log.info { "Persistent Alpine APK cache is disabled for this boot source" }
-    end
-
-    @interaction = QEMU::Interaction.new(@vm)
-    @bootstrap_mutex = Mutex.new
-    @bootstrap_running = false
-    @guest_provisioned = false
-    @terminated = false
   rescue error
     @run.finish("failed", error.message)
     raise
   end
+
+  @run.set_boot_source(iso_path, iso_path ? [] of String : disks)
+  vm, package_cache, interaction = initialize_guest_resources(iso_path)
+  @vm = vm
+  @package_cache = package_cache
+  @interaction = interaction
+
+  if cache = @package_cache
+    Log.info { "Persistent Alpine APK cache: #{cache.host_directory}" }
+  else
+    Log.info { "Persistent Alpine APK cache is disabled for this boot source" }
+  end
+
+  @bootstrap_mutex = Mutex.new
+  @bootstrap_running = false
+  @guest_provisioned = false
+  @terminated = false
+end
+
+private def initialize_guest_resources(iso_path : String?) : Tuple(QEMU::VM, Alpine::PackageCache?, QEMU::Interaction)
+  vm = QEMU::VM.new(iso_path: iso_path, name: "Alpine")
+  package_cache = if iso_path
+    Alpine::PackageCache.for_iso(vm.shared_path, iso_path)
+  else
+    nil
+  end
+  interaction = QEMU::Interaction.new(vm)
+  {vm, package_cache, interaction}
+rescue error
+  @run.finish("failed", error.message)
+  raise
 end
