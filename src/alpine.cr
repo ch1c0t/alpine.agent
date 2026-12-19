@@ -327,6 +327,7 @@ module Alpine
     
     @vm : QEMU::VM
     @interaction : QEMU::Interaction
+    @package_cache : Alpine::PackageCache?
     
     getter vm : QEMU::VM
     getter interaction : QEMU::Interaction
