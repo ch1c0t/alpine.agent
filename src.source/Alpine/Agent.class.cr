@@ -24,9 +24,17 @@ def self.iso_path(override : String? = ENV[ISO_ENV]?, home : String = ENV.fetch(
   end
 end
 
+@vm : QEMU::VM
+@interaction : QEMU::Interaction
+@package_cache : Alpine::PackageCache?
+
 getter vm : QEMU::VM
 getter interaction : QEMU::Interaction
+getter run : Alpine::Run
 
 include Initialize
 include Boot
+include Bootstrap
+include GuestConsole
+include GuestAgent
 include Terminate
