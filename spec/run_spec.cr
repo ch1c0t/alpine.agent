@@ -74,8 +74,7 @@ describe Alpine::Run do
       run = Alpine::Run.new(state_directory)
       run.set_boot_source("/images/alpine-virt-3.25.1-x86_64.iso", [] of String)
       run.bootstrap_started
-      run.record_bootstrap_step("setup-interfaces -ar", "started")
-      run.record_bootstrap_step("setup-interfaces -ar", "succeeded")
+      run.bootstrap_step("setup-interfaces -ar") { nil }
       run.record_guest_console_ocr("setup-interfaces -ar", "network setup complete\nlocalhost:~#")
       run.bootstrap_succeeded
       run.finish
@@ -95,6 +94,23 @@ describe Alpine::Run do
       transcript = File.read(run.ocr_log_path)
       transcript.should contain("setup-interfaces -ar")
       transcript.should contain("network setup complete")
+    end
+  end
+
+  it "records the failing bootstrap command and re-raises its exception" do
+    with_state_directory do |state_directory|
+      run = Alpine::Run.new(state_directory)
+      error = expect_raises(Exception, "mount failed") do
+        run.bootstrap_step("mount -t 9p") do
+          raise "mount failed"
+        end
+      end
+
+      error.message.should eq("mount failed")
+      event = JSON.parse(File.read(run.bootstrap_log_path).lines.last).as_h
+      event["event"].as_s.should eq("step_failed")
+      event["command"].as_s.should eq("mount -t 9p")
+      event["message"].as_s.should eq("mount failed")
     end
   end
 
