@@ -14,6 +14,6 @@ def terminate : Bool
     @terminated
   rescue error
     @run.finish("failed", error.message)
-    raise
+    raise error
   end
 end
