@@ -329,7 +329,6 @@ module Alpine
 
   class Run
     # One directory per invocation. The shared APK cache deliberately lives elsewhere.
-    class Run
       getter id : String
       getter directory : String
       getter metadata_path : String
@@ -512,7 +511,6 @@ module Alpine
         File.symlink(File.join("runs", @id), temporary_path)
         File.rename(temporary_path, File.join(@state_directory, "latest"))
       end
-    end
   end
   module CLI
     def self.run(arguments : Array(String) = ARGV.dup) : Nil
