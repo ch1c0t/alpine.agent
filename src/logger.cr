@@ -1,9 +1,9 @@
 require "log"
 
 module Logger
-  process_name = PROGRAM_NAME.split('/').last
+  PROCESS_NAME = PROGRAM_NAME.split('/').last
   
-  log_level = case ENV.fetch("XEPHYR_LOG_LEVEL", "INFO").upcase
+  LOG_LEVEL = case ENV.fetch("XEPHYR_LOG_LEVEL", "INFO").upcase
               when "TRACE" then Log::Severity::Trace
               when "DEBUG" then Log::Severity::Debug
               when "INFO"  then Log::Severity::Info
@@ -15,16 +15,14 @@ module Logger
                 Log::Severity::Info
               end
   
-  formatter = Log::Formatter.new do |entry, io|
-    io << "[" << process_name << "] "
+  FORMATTER = Log::Formatter.new do |entry, io|
+    io << "[" << PROCESS_NAME << "] "
     Log::ShortFormat.format(entry, io)
   end
-  console_backend = Log::IOBackend.new(STDERR, formatter: formatter)
+  CONSOLE_BACKEND = Log::IOBackend.new(STDERR, formatter: FORMATTER)
+  
   @@file : File? = nil
   @@file_backend : Log::IOBackend? = nil
-  @@console_backend = console_backend
-  @@log_level = log_level
-  @@formatter = formatter
   
   def self.attach_file(path : String) : Nil
     file = File.open(path, "a", 0o600)
@@ -33,7 +31,7 @@ module Logger
     @@file = file
     @@file_backend = Log::IOBackend.new(
       file,
-      formatter: @@formatter,
+      formatter: FORMATTER,
       dispatcher: Log::DispatchMode::Sync
     )
     configure
@@ -48,10 +46,10 @@ module Logger
   
   private def self.configure : Nil
     Log.setup do |config|
-      config.bind "*", @@log_level, @@console_backend
-      config.bind "amqp.*", Log::Severity::Warn, @@console_backend
+      config.bind "*", LOG_LEVEL, CONSOLE_BACKEND
+      config.bind "amqp.*", Log::Severity::Warn, CONSOLE_BACKEND
       if backend = @@file_backend
-        config.bind "*", @@log_level, backend
+        config.bind "*", LOG_LEVEL, backend
         config.bind "amqp.*", Log::Severity::Warn, backend
       end
     end
