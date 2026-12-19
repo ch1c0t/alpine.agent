@@ -1,5 +1,6 @@
 require "spec"
 require "json"
+require "../src/logger"
 require "../src/alpine"
 
 private def with_state_directory(&block : String ->)
@@ -17,6 +18,7 @@ private def with_state_directory(&block : String ->)
           [
             File.join(run_directory, "run.json"),
             File.join(run_directory, "bootstrap.jsonl"),
+            File.join(run_directory, "agent.log"),
             File.join(run_directory, "guest-console", "ocr.log"),
           ].each do |path|
             File.delete(path) if File.exists?(path)
@@ -57,6 +59,8 @@ describe Alpine::Run do
       first.id.should_not eq(second.id)
       Dir.exists?(first.directory).should be_true
       Dir.exists?(second.directory).should be_true
+      File.exists?(first.agent_log_path).should be_true
+      File.exists?(second.agent_log_path).should be_true
       File.readlink(File.join(state_directory, "latest")).should eq(
         File.join("runs", second.id)
       )
@@ -94,6 +98,21 @@ describe Alpine::Run do
       transcript = File.read(run.ocr_log_path)
       transcript.should contain("setup-interfaces -ar")
       transcript.should contain("network setup complete")
+    end
+  end
+
+  it "persists formatted application logs in the run directory" do
+    with_state_directory do |state_directory|
+      run = Alpine::Run.new(state_directory)
+
+      Logger.attach_file(run.agent_log_path)
+      begin
+        Log.info { "persistent agent log entry" }
+      ensure
+        Logger.detach_file
+      end
+
+      File.read(run.agent_log_path).should contain("persistent agent log entry")
     end
   end
 

@@ -219,6 +219,7 @@ module Alpine
         @run = Alpine::Run.new
       
         begin
+          Logger.attach_file(@run.agent_log_path)
           iso_path = Alpine::Agent.iso_path
           disks = Dir.exists?("./disks") ? Dir.glob("./disks/*").select { |path| File.file?(path) && File.size(path) > 0 }.sort : [] of String
       
@@ -796,6 +797,10 @@ module Alpine
         @store.bootstrap_log_path
       end
       
+      def agent_log_path : String
+        @store.agent_log_path
+      end
+      
       def guest_console_directory : String
         @store.guest_console_directory
       end
@@ -898,6 +903,7 @@ module Alpine
       getter directory : String
       getter metadata_path : String
       getter bootstrap_log_path : String
+      getter agent_log_path : String
       getter guest_console_directory : String
       getter ocr_log_path : String
       
@@ -924,6 +930,9 @@ module Alpine
         @directory = File.join(runs_directory, @id)
         @metadata_path = File.join(@directory, "run.json")
         @bootstrap_log_path = File.join(@directory, "bootstrap.jsonl")
+        @agent_log_path = File.join(@directory, "agent.log")
+        File.write(@agent_log_path, "")
+        File.chmod(@agent_log_path, 0o600)
         @guest_console_directory = File.join(@directory, "guest-console")
         Dir.mkdir(@guest_console_directory, 0o700)
         @ocr_log_path = File.join(@guest_console_directory, "ocr.log")
