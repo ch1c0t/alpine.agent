@@ -19,36 +19,40 @@ module Logger
     io << "[" << PROCESS_NAME << "] "
     Log::ShortFormat.format(entry, io)
   end
-  CONSOLE_BACKEND = Log::IOBackend.new(STDERR, formatter: FORMATTER)
   
   @@file : File? = nil
-  @@file_backend : Log::IOBackend? = nil
   
   def self.attach_file(path : String) : Nil
     file = File.open(path, "a", 0o600)
     File.chmod(path, 0o600)
-    @@file.try &.close
+    previous_file = @@file
     @@file = file
-    @@file_backend = Log::IOBackend.new(
-      file,
-      formatter: FORMATTER,
-      dispatcher: Log::DispatchMode::Sync
-    )
     configure
+    previous_file.try &.close
   end
   
   def self.detach_file : Nil
-    @@file_backend = nil
-    @@file.try &.close
+    previous_file = @@file
     @@file = nil
     configure
+    previous_file.try &.close
   end
   
   private def self.configure : Nil
+    # Log.setup closes the previous builder's backends, so never reuse them.
+    console_backend = Log::IOBackend.new(STDERR, formatter: FORMATTER)
+    file_backend = @@file.try do |file|
+      Log::IOBackend.new(
+        file,
+        formatter: FORMATTER,
+        dispatcher: Log::DispatchMode::Sync
+      )
+    end
+  
     Log.setup do |config|
-      config.bind "*", LOG_LEVEL, CONSOLE_BACKEND
-      config.bind "amqp.*", Log::Severity::Warn, CONSOLE_BACKEND
-      if backend = @@file_backend
+      config.bind "*", LOG_LEVEL, console_backend
+      config.bind "amqp.*", Log::Severity::Warn, console_backend
+      if backend = file_backend
         config.bind "*", LOG_LEVEL, backend
         config.bind "amqp.*", Log::Severity::Warn, backend
       end
