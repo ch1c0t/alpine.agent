@@ -1,5 +1,5 @@
 @run_id : String
-@host_pid : Int32
+@host_pid : Int64
 @started_at : Time
 @finished_at : Time?
 @status : String
