@@ -30,15 +30,9 @@ def bootstrap : Bool
         end
       end
 
-      @run.record_bootstrap_step("wait for QEMU Guest Agent", "started")
-      begin
+      @run.bootstrap_step("wait for QEMU Guest Agent") do
         wait_for_guest_agent(30.seconds)
-        @run.record_bootstrap_step("wait for QEMU Guest Agent", "succeeded")
-      rescue error
-        @run.record_bootstrap_step("wait for QEMU Guest Agent", "failed", error.message)
-        raise error
       end
-
       execute_bootstrap_guest_step("true", 5.seconds)
     end
 
@@ -74,19 +68,13 @@ def guest_provisioned? : Bool
 end
 
 private def execute_bootstrap_console_step(command : String, timeout : Time::Span) : Nil
-  @run.record_bootstrap_step(command, "started")
-  execute_guest_console_command(command, timeout)
-  @run.record_bootstrap_step(command, "succeeded")
-rescue error
-  @run.record_bootstrap_step(command, "failed", error.message)
-  raise error
+  @run.bootstrap_step(command) do
+    execute_guest_console_command(command, timeout)
+  end
 end
 
 private def execute_bootstrap_guest_step(command : String, timeout : Time::Span = 30.seconds) : Nil
-  @run.record_bootstrap_step(command, "started")
-  execute_guest_command(command, timeout)
-  @run.record_bootstrap_step(command, "succeeded")
-rescue error
-  @run.record_bootstrap_step(command, "failed", error.message)
-  raise error
+  @run.bootstrap_step(command) do
+    execute_guest_command(command, timeout)
+  end
 end
