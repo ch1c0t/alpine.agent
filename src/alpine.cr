@@ -805,6 +805,7 @@ module Alpine
       end
     end
 
+      # Metadata holds the run state; Store owns its files and diagnostic logs.
       @store : Store
       @metadata : Metadata
       @mutex : Mutex
