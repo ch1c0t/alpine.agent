@@ -46,6 +46,24 @@ back to regular, non-empty files under ./disks/ and QEMU attaches those disk
 files. The APK cache is selected from the chosen ISO filename when it identifies
 an Alpine release and architecture.
 
+## Per-run state
+
+Each invocation creates a private, persistent directory under
+`$XDG_STATE_HOME/alpine.agent/runs/` when XDG_STATE_HOME is absolute, or
+`~/.local/state/alpine.agent/runs/` otherwise. A run directory contains:
+
+- `run.json` — run ID, host PID, timestamps, selected ISO or disk files, and
+  separate host-run and guest-bootstrap statuses.
+- `bootstrap.jsonl` — machine-readable bootstrap events and per-command
+  outcomes.
+- `guest-console/ocr.log` — OCR text captured after guest-console commands
+  return to the root prompt.
+
+The `latest` symlink points to the most recently created run directory.
+Previous run directories are retained for diagnosis; they are not deleted
+automatically. The APK package cache remains in the QEMU shared directory and
+is shared across runs, rather than being copied into per-run state.
+
 After root login, the host alpine REPL starts immediately. Guest provisioning
 runs in the background, so DNS, mirror discovery, or package installation
 failures do not prevent entering or using the host REPL.

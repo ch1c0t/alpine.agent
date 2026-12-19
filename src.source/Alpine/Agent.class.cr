@@ -26,7 +26,11 @@ end
 
 getter vm : QEMU::VM
 getter interaction : QEMU::Interaction
+getter run : Alpine::Run
 
 include Initialize
 include Boot
+include Bootstrap
+include GuestConsole
+include GuestAgent
 include Terminate
