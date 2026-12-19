@@ -2,6 +2,7 @@ def initialize
   @run = Alpine::Run.new
 
   begin
+    Logger.attach_file(@run.agent_log_path)
     iso_path = Alpine::Agent.iso_path
     disks = Dir.exists?("./disks") ? Dir.glob("./disks/*").select { |path| File.file?(path) && File.size(path) > 0 }.sort : [] of String
 

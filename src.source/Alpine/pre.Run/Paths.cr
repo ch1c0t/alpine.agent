@@ -14,6 +14,10 @@ def bootstrap_log_path : String
   @store.bootstrap_log_path
 end
 
+def agent_log_path : String
+  @store.agent_log_path
+end
+
 def guest_console_directory : String
   @store.guest_console_directory
 end
