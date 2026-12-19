@@ -16,7 +16,7 @@ module Alpine
         Log.info { "Alpine guest login completed; the host REPL can start before guest provisioning" }
       end
     end
-
+  
     module Bootstrap
       # Provision the guest after the host REPL is available. Console access is
       # limited to initial networking, the shared cache mount, and QGA installation.
@@ -111,7 +111,51 @@ module Alpine
         raise error
       end
     end
-
+  
+    module GuestAgent
+      def guest_agent_ready? : Bool
+        guest_agent_connected?
+      rescue
+        false
+      end
+      
+      private def guest_agent_connected? : Bool
+        response = @vm.execute_qmp("query-chardev")
+        chardevs = response.as_h["return"]?.try(&.as_a) || [] of JSON::Any
+        chardevs.any? do |chardev|
+          info = chardev.as_h
+          label = info["label"]?.try(&.as_s)
+          frontend_open = info["frontend-open"]?.try(&.as_bool)
+          label == "qga0" && frontend_open == true
+        end
+      end
+      
+      private def wait_for_guest_agent(timeout : Time::Span) : Nil
+        deadline = Time.instant + timeout
+        last_error = nil.as(String?)
+        loop do
+          begin
+            return if guest_agent_connected?
+          rescue error
+            last_error = error.message
+          end
+          if Time.instant >= deadline
+            detail = last_error ? ": #{last_error}" : ""
+            raise "Timed out waiting for the QEMU Guest Agent to connect#{detail}"
+          end
+          sleep 250.milliseconds
+        end
+      end
+      
+      private def execute_guest_command(command : String, timeout : Time::Span = 30.seconds) : QEMU::CommandResult
+        result = @interaction.execute(command, timeout)
+        return result if result.success?
+        output = [result.stdout.strip, result.stderr.strip].reject(&.empty?).join("\n")
+        details = output.empty? ? "" : ": #{output}"
+        raise "Guest command failed with exit code #{result.exit_code}#{details}"
+      end
+    end
+  
     module GuestConsole
       private def execute_guest_console_command(command : String, timeout : Time::Span) : String
         deadline = Time.instant + timeout
@@ -181,51 +225,7 @@ module Alpine
         sleep 75.milliseconds
       end
     end
-
-    module GuestAgent
-      def guest_agent_ready? : Bool
-        guest_agent_connected?
-      rescue
-        false
-      end
-      
-      private def guest_agent_connected? : Bool
-        response = @vm.execute_qmp("query-chardev")
-        chardevs = response.as_h["return"]?.try(&.as_a) || [] of JSON::Any
-        chardevs.any? do |chardev|
-          info = chardev.as_h
-          label = info["label"]?.try(&.as_s)
-          frontend_open = info["frontend-open"]?.try(&.as_bool)
-          label == "qga0" && frontend_open == true
-        end
-      end
-      
-      private def wait_for_guest_agent(timeout : Time::Span) : Nil
-        deadline = Time.instant + timeout
-        last_error = nil.as(String?)
-        loop do
-          begin
-            return if guest_agent_connected?
-          rescue error
-            last_error = error.message
-          end
-          if Time.instant >= deadline
-            detail = last_error ? ": #{last_error}" : ""
-            raise "Timed out waiting for the QEMU Guest Agent to connect#{detail}"
-          end
-          sleep 250.milliseconds
-        end
-      end
-      
-      private def execute_guest_command(command : String, timeout : Time::Span = 30.seconds) : QEMU::CommandResult
-        result = @interaction.execute(command, timeout)
-        return result if result.success?
-        output = [result.stdout.strip, result.stderr.strip].reject(&.empty?).join("\n")
-        details = output.empty? ? "" : ": #{output}"
-        raise "Guest command failed with exit code #{result.exit_code}#{details}"
-      end
-    end
-
+  
     module Initialize
       def initialize
         @run = Alpine::Run.new
@@ -278,6 +278,7 @@ module Alpine
         raise error
       end
     end
+  
     module Terminate
       def terminate : Bool
         return true if @terminated
@@ -299,6 +300,7 @@ module Alpine
         end
       end
     end
+  
     ISO_ENV = "ALPINE_AGENT_ISO"
     DEFAULT_ISO_FILENAME = "alpine-virt-3.25.1-x86_64.iso"
     
@@ -339,6 +341,372 @@ module Alpine
     include GuestConsole
     include GuestAgent
     include Terminate
+  end
+
+  module CLI
+    def self.run(arguments : Array(String) = ARGV.dup) : Nil
+      args = arguments.dup
+      command = args.shift?
+    
+      case command
+      when "boot"
+        Act::Boot.new(args).run
+      else
+        STDERR.puts "Usage: alpine.agent boot | --help | --version"
+        exit 1
+      end
+    end
+  
+    class Act
+      getter arguments : Array(String)
+      
+      def initialize(@arguments : Array(String) = [] of String)
+        validate_arguments
+      end
+      
+      def validate_arguments
+      end
+      
+      def run : Nil
+        agent = Alpine::Agent.new
+        Signal::INT.trap { agent.terminate && exit }
+        Signal::TERM.trap { agent.terminate && exit }
+        begin
+          agent.boot
+          perform(agent)
+        ensure
+          agent.terminate
+        end
+      end
+      
+      protected def perform(agent : Alpine::Agent) : Nil
+      end
+    
+      class Boot < Act
+        def validate_arguments
+          unless @arguments.empty?
+            STDERR.puts "Usage: alpine.agent boot"
+            exit 1
+          end
+        end
+        
+        protected def perform(agent : Alpine::Agent) : Nil
+          Log.info { "Alpine agent is running. Starting REPL." }
+          Alpine::REPL.new(agent).run
+        end
+      end
+    end
+  end
+
+  class PackageCache
+      MOUNT_POINT = "/mnt/shared"
+    
+      getter host_directory : String
+      getter guest_directory : String
+    
+      def self.iso_coordinates(iso_path : String) : Tuple(String, String)?
+        match = File.basename(iso_path).match(/\Aalpine-(?:virt|extended)-(\d+\.\d+\.\d+)-([a-z0-9_]+)\.iso\z/)
+        return nil unless match
+    
+        {match[1], match[2]}
+      end
+    
+      def self.relative_path(version : String, architecture : String) : String
+        match = version.match(/\A(\d+)\.(\d+)(?:\.\d+)?\z/)
+        raise ArgumentError.new("Invalid Alpine version: #{version.inspect}") unless match
+        raise ArgumentError.new("Invalid Alpine architecture: #{architecture.inspect}") unless architecture.matches?(/\A[a-z0-9_]+\z/)
+    
+        architecture_directory = architecture
+        File.join("alpine", "apk-cache", "v#{match[1]}.#{match[2]}", architecture_directory)
+      end
+    
+      def self.for_iso(shared_path : String, iso_path : String) : PackageCache?
+        coordinates = iso_coordinates(iso_path)
+        return nil unless coordinates
+    
+        new(shared_path, coordinates[0], coordinates[1])
+      end
+    
+      def self.apk_add_command(cache_directory : String, packages : Array(String)) : String
+        unless cache_directory.starts_with?("#{MOUNT_POINT}/")
+          raise ArgumentError.new("APK cache directory must be inside #{MOUNT_POINT}")
+        end
+    
+        raise ArgumentError.new("At least one APK package must be provided") if packages.empty?
+        packages.each do |package|
+          unless package.matches?(/\A[a-z0-9][a-z0-9-]*\z/)
+            raise ArgumentError.new("Invalid APK package name: #{package.inspect}")
+          end
+        end
+    
+        "apk --cache-dir #{cache_directory} --cache-predownload add #{packages.join(" ")}"
+      end
+    
+      def initialize(shared_path : String, version : String, architecture : String)
+        relative_path = self.class.relative_path(version, architecture)
+        @host_directory = File.join(shared_path, relative_path)
+        @guest_directory = File.join(MOUNT_POINT, relative_path)
+        Dir.mkdir_p(@host_directory)
+      end
+    
+      def apk_add_command(packages : Array(String)) : String
+        self.class.apk_add_command(@guest_directory, packages)
+      end
+  end
+
+  class REPL
+    module Bootstrap
+      # Keep console input free of shell operators. Characters whose guest-console
+      # key positions are commonly layout-sensitive are sent as QEMU keycodes.
+      def guest_agent_bootstrap_steps(cache_directory : String? = nil) : Array(Tuple(String, Time::Span))
+        steps = [
+          {"setup-interfaces -ar", 120.seconds},
+          {"setup-apkrepos -1c", 120.seconds},
+        ]
+      
+        if cache_directory
+          steps << {"modprobe 9pnet_virtio", 30.seconds}
+          steps << {"ls -d /sys/module/9pnet_virtio", 10.seconds}
+          steps << {"mkdir -p /mnt/shared", 30.seconds}
+          steps << {"mount -t 9p -o trans=virtio shared0 /mnt/shared", 30.seconds}
+          steps << {PackageCache.apk_add_command(cache_directory, ["qemu-guest-agent", "qemu-guest-agent-openrc"]), 180.seconds}
+        else
+          steps << {"apk add qemu-guest-agent qemu-guest-agent-openrc", 180.seconds}
+        end
+      
+        steps << {"rc-update add qemu-guest-agent default", 30.seconds}
+        steps << {"rc-service qemu-guest-agent start", 30.seconds}
+        steps
+      end
+      
+      # Map each supported bootstrap character to the QEMU key (or simultaneous
+      # modifier chord) required to produce it on the guest's US console layout.
+      def console_keycodes(character : Char) : Array(String)
+        case character
+        when 'a'..'z', '0'..'9'
+          [character.to_s]
+        when ' '
+          ["spc"]
+        when '-'
+          ["minus"]
+        when '_'
+          ["shift", "minus"]
+        when '/'
+          ["slash"]
+        when '.'
+          ["dot"]
+        when '='
+          ["equal"]
+        else
+          raise ArgumentError.new("Unsupported guest-console character: #{character.inspect}")
+        end
+      end
+      
+      # wait_until counts the trigger duration against its timeout. Since typing is
+      # performed as individual QMP key presses, reserve a conservative input budget.
+      def guest_console_input_timeout(command : String) : Time::Span
+        command.size.seconds
+      end
+    end
+  
+    module Commands
+      def initialize(@agent : Agent)
+        @definition = TmuxREPL.define("alpine") do |repl|
+          repl.on_command("ocr") do |context, arguments|
+            raise ArgumentError.new("Usage: ocr") unless arguments.empty?
+            result = @agent.interaction.latest_ocr
+            if error = result.error
+              raise "OCR failed for frame #{result.timestamp}: #{error}"
+            end
+            if result.text.strip.empty?
+              context.puts("(no text recognized)")
+            else
+              context.write(result.text)
+            end
+          end
+      
+          repl.on_command("bootstrap") do |context, arguments|
+            raise ArgumentError.new("Usage: bootstrap") unless arguments.empty?
+            if @agent.guest_provisioned?
+              context.puts("Guest is already provisioned.")
+            elsif @agent.bootstrap
+              context.puts("Guest provisioning completed.")
+            else
+              context.puts("Guest provisioning is already running.")
+            end
+          end
+      
+          repl.on_command("font") do |context, arguments|
+            height = arguments.size == 1 ? arguments[0].to_i? : nil
+            unless height
+              available = FONT_HEIGHTS.map(&.to_s).join(", ")
+              raise ArgumentError.new("Usage: font <height>; available heights: #{available}")
+            end
+            unless @agent.guest_provisioned? && @agent.guest_agent_ready?
+              raise "Guest is not ready for commands yet. Wait for bootstrap or run bootstrap to retry."
+            end
+            result = @agent.interaction.execute("setfont #{Alpine::REPL.font_path(height)}")
+            unless result.success?
+              output = [result.stdout.strip, result.stderr.strip].reject(&.empty?).join("\n")
+              details = output.empty? ? "" : ": #{output}"
+              raise "setfont failed with exit code #{result.exit_code}#{details}"
+            end
+            context.puts("Set Terminus console font height to #{height}px.")
+          end
+        end
+      end
+    end
+  
+    module Console
+      # Detect command failures in console output before treating a returned prompt
+      # as successful completion. This prevents later bootstrap steps from running
+      # after a failed module load, mount, or APK operation.
+      def guest_console_command_error?(text : String) : Bool
+        normalized = text.downcase
+        [
+          "error:",
+          "not found",
+          "no such file or directory",
+          "does not exist",
+          "not a mountpoint",
+          "not a mount point",
+          "permission denied",
+          "operation not permitted",
+          "failed",
+          "unable to",
+          "can't ",
+          "cannot ",
+        ].any? { |message| normalized.includes?(message) }
+      end
+      
+      # Normalize OCR text from one console line. The blinking cursor may be
+      # reported as an underscore (or a block) on the same or following line.
+      private def normalized_guest_console_line(line : String) : String
+        line.downcase.gsub(/\s+/, "").gsub(/[_█▏▎▌]+$/, "")
+      end
+      
+      # Recognize the live Alpine root prompt. OCR may misread the tilde in "~#".
+      def guest_console_prompt?(text : String) : Bool
+        line = text.lines.reverse_each
+          .map { |candidate| normalized_guest_console_line(candidate) }
+          .find { |candidate| !candidate.empty? }
+      
+        !!(line && line.includes?("localhost") && line.ends_with?("#"))
+      end
+      
+      # Return only the output belonging to the latest command. The console keeps
+      # previous commands and errors visible, so scanning the whole OCR region can
+      # mistake an old "not found" message for a failure of the current command.
+      def guest_console_command_output(text : String) : String
+        lines = text.lines
+        prompt_index = lines.rindex do |candidate|
+          normalized = normalized_guest_console_line(candidate)
+          normalized.includes?("localhost") && normalized.ends_with?("#")
+        end
+        return "" unless prompt_index
+      
+        command_index = lines[0...prompt_index].rindex do |candidate|
+          normalized = normalized_guest_console_line(candidate)
+          normalized.includes?("localhost") &&
+            normalized.includes?("#") &&
+            !normalized.ends_with?("#")
+        end
+        return "" unless command_index
+      
+        lines[(command_index + 1)...prompt_index].join("\n").strip
+      end
+      
+      # Command completion means that the shell prompt has returned. Errors are
+      # inspected separately, restricted to the output after the latest command.
+      def guest_console_command_complete?(text : String) : Bool
+        guest_console_prompt?(text)
+      end
+    end
+  
+    module Focus
+      def focus? : Bool
+        value = ENV.fetch(FOCUS_ENV, "true").strip.downcase
+        case value
+        when "1", "true", "yes", "on"
+          true
+        when "0", "false", "no", "off"
+          false
+        else
+          raise ArgumentError.new("#{FOCUS_ENV} must be a boolean (true/false, yes/no, on/off, or 1/0); got #{value.inspect}")
+        end
+      end
+    end
+  
+    module Font
+      def font_path(height : Int32) : String
+        unless FONT_HEIGHTS.includes?(height)
+          available = FONT_HEIGHTS.map(&.to_s).join(", ")
+          raise ArgumentError.new("Unsupported font height #{height}px. Available heights: #{available}.")
+        end
+        "/usr/share/consolefonts/ter-1#{height}n.psf.gz"
+      end
+    end
+  
+    module Lifecycle
+      def run : Nil
+        Signal::INT.trap { terminate_on_signal }
+        Signal::TERM.trap { terminate_on_signal }
+        begin
+          focus = self.class.focus?
+          @definition.start(focus: focus)
+          @started = true
+      
+          if focus
+            Log.info { "Alpine REPL started in session 'alpine'." }
+          else
+            Log.info { "Alpine REPL started in session 'alpine'; switch to it with: tmux switch-client -t alpine" }
+          end
+      
+          # Provision asynchronously so DNS, mirror, and package failures never
+          # prevent the user from entering or using the host REPL.
+          spawn do
+            begin
+              @agent.bootstrap
+            rescue error
+              Log.error { "Automatic guest bootstrap failed; the host REPL remains available. Run bootstrap to retry: #{error.message}" }
+            end
+          end
+      
+          @definition.serve
+        ensure
+          stop
+        end
+      end
+      
+      def stop : Nil
+        return if @stopped
+        @stopped = true
+        @definition.stop if @started
+      end
+      
+      private def terminate_on_signal : Nil
+        begin
+          stop
+        ensure
+          @agent.terminate
+          exit
+        end
+      end
+    end
+  
+    FOCUS_ENV = "ALPINE_AGENT_REPL_FOCUS"
+    FONT_HEIGHTS = [12, 14, 16, 18, 20, 22, 24, 28, 32] of Int32
+    
+    @definition : TmuxREPL::Definition
+    @started = false
+    @stopped = false
+    
+    extend Font
+    extend Bootstrap
+    extend Console
+    extend Focus
+    include Commands
+    include Lifecycle
   end
 
   class Run
@@ -525,370 +893,5 @@ module Alpine
         File.symlink(File.join("runs", @id), temporary_path)
         File.rename(temporary_path, File.join(@state_directory, "latest"))
       end
-  end
-  module CLI
-    def self.run(arguments : Array(String) = ARGV.dup) : Nil
-      args = arguments.dup
-      command = args.shift?
-    
-      case command
-      when "boot"
-        Act::Boot.new(args).run
-      else
-        STDERR.puts "Usage: alpine.agent boot | --help | --version"
-        exit 1
-      end
-    end
-  
-    class Act
-      getter arguments : Array(String)
-      
-      def initialize(@arguments : Array(String) = [] of String)
-        validate_arguments
-      end
-      
-      def validate_arguments
-      end
-      
-      def run : Nil
-        agent = Alpine::Agent.new
-        Signal::INT.trap { agent.terminate && exit }
-        Signal::TERM.trap { agent.terminate && exit }
-        begin
-          agent.boot
-          perform(agent)
-        ensure
-          agent.terminate
-        end
-      end
-      
-      protected def perform(agent : Alpine::Agent) : Nil
-      end
-    
-      class Boot < Act
-        def validate_arguments
-          unless @arguments.empty?
-            STDERR.puts "Usage: alpine.agent boot"
-            exit 1
-          end
-        end
-        
-        protected def perform(agent : Alpine::Agent) : Nil
-          Log.info { "Alpine agent is running. Starting REPL." }
-          Alpine::REPL.new(agent).run
-        end
-      end
-    end
-  end
-
-  class PackageCache
-      MOUNT_POINT = "/mnt/shared"
-    
-      getter host_directory : String
-      getter guest_directory : String
-    
-      def self.iso_coordinates(iso_path : String) : Tuple(String, String)?
-        match = File.basename(iso_path).match(/\Aalpine-(?:virt|extended)-(\d+\.\d+\.\d+)-([a-z0-9_]+)\.iso\z/)
-        return nil unless match
-    
-        {match[1], match[2]}
-      end
-    
-      def self.relative_path(version : String, architecture : String) : String
-        match = version.match(/\A(\d+)\.(\d+)(?:\.\d+)?\z/)
-        raise ArgumentError.new("Invalid Alpine version: #{version.inspect}") unless match
-        raise ArgumentError.new("Invalid Alpine architecture: #{architecture.inspect}") unless architecture.matches?(/\A[a-z0-9_]+\z/)
-    
-        architecture_directory = architecture
-        File.join("alpine", "apk-cache", "v#{match[1]}.#{match[2]}", architecture_directory)
-      end
-    
-      def self.for_iso(shared_path : String, iso_path : String) : PackageCache?
-        coordinates = iso_coordinates(iso_path)
-        return nil unless coordinates
-    
-        new(shared_path, coordinates[0], coordinates[1])
-      end
-    
-      def self.apk_add_command(cache_directory : String, packages : Array(String)) : String
-        unless cache_directory.starts_with?("#{MOUNT_POINT}/")
-          raise ArgumentError.new("APK cache directory must be inside #{MOUNT_POINT}")
-        end
-    
-        raise ArgumentError.new("At least one APK package must be provided") if packages.empty?
-        packages.each do |package|
-          unless package.matches?(/\A[a-z0-9][a-z0-9-]*\z/)
-            raise ArgumentError.new("Invalid APK package name: #{package.inspect}")
-          end
-        end
-    
-        "apk --cache-dir #{cache_directory} --cache-predownload add #{packages.join(" ")}"
-      end
-    
-      def initialize(shared_path : String, version : String, architecture : String)
-        relative_path = self.class.relative_path(version, architecture)
-        @host_directory = File.join(shared_path, relative_path)
-        @guest_directory = File.join(MOUNT_POINT, relative_path)
-        Dir.mkdir_p(@host_directory)
-      end
-    
-      def apk_add_command(packages : Array(String)) : String
-        self.class.apk_add_command(@guest_directory, packages)
-      end
-  end
-
-
-  class REPL
-    module Font
-      def font_path(height : Int32) : String
-        unless FONT_HEIGHTS.includes?(height)
-          available = FONT_HEIGHTS.map(&.to_s).join(", ")
-          raise ArgumentError.new("Unsupported font height #{height}px. Available heights: #{available}.")
-        end
-        "/usr/share/consolefonts/ter-1#{height}n.psf.gz"
-      end
-    end
-
-    module Bootstrap
-      # Keep console input free of shell operators. Characters whose guest-console
-      # key positions are commonly layout-sensitive are sent as QEMU keycodes.
-      def guest_agent_bootstrap_steps(cache_directory : String? = nil) : Array(Tuple(String, Time::Span))
-        steps = [
-          {"setup-interfaces -ar", 120.seconds},
-          {"setup-apkrepos -1c", 120.seconds},
-        ]
-      
-        if cache_directory
-          steps << {"modprobe 9pnet_virtio", 30.seconds}
-          steps << {"ls -d /sys/module/9pnet_virtio", 10.seconds}
-          steps << {"mkdir -p /mnt/shared", 30.seconds}
-          steps << {"mount -t 9p -o trans=virtio shared0 /mnt/shared", 30.seconds}
-          steps << {PackageCache.apk_add_command(cache_directory, ["qemu-guest-agent", "qemu-guest-agent-openrc"]), 180.seconds}
-        else
-          steps << {"apk add qemu-guest-agent qemu-guest-agent-openrc", 180.seconds}
-        end
-      
-        steps << {"rc-update add qemu-guest-agent default", 30.seconds}
-        steps << {"rc-service qemu-guest-agent start", 30.seconds}
-        steps
-      end
-      
-      # Map each supported bootstrap character to the QEMU key (or simultaneous
-      # modifier chord) required to produce it on the guest's US console layout.
-      def console_keycodes(character : Char) : Array(String)
-        case character
-        when 'a'..'z', '0'..'9'
-          [character.to_s]
-        when ' '
-          ["spc"]
-        when '-'
-          ["minus"]
-        when '_'
-          ["shift", "minus"]
-        when '/'
-          ["slash"]
-        when '.'
-          ["dot"]
-        when '='
-          ["equal"]
-        else
-          raise ArgumentError.new("Unsupported guest-console character: #{character.inspect}")
-        end
-      end
-      
-      # wait_until counts the trigger duration against its timeout. Since typing is
-      # performed as individual QMP key presses, reserve a conservative input budget.
-      def guest_console_input_timeout(command : String) : Time::Span
-        command.size.seconds
-      end
-    end
-
-    module Console
-      # Detect command failures in console output before treating a returned prompt
-      # as successful completion. This prevents later bootstrap steps from running
-      # after a failed module load, mount, or APK operation.
-      def guest_console_command_error?(text : String) : Bool
-        normalized = text.downcase
-        [
-          "error:",
-          "not found",
-          "no such file or directory",
-          "does not exist",
-          "not a mountpoint",
-          "not a mount point",
-          "permission denied",
-          "operation not permitted",
-          "failed",
-          "unable to",
-          "can't ",
-          "cannot ",
-        ].any? { |message| normalized.includes?(message) }
-      end
-      
-      # Normalize OCR text from one console line. The blinking cursor may be
-      # reported as an underscore (or a block) on the same or following line.
-      private def normalized_guest_console_line(line : String) : String
-        line.downcase.gsub(/\s+/, "").gsub(/[_█▏▎▌]+$/, "")
-      end
-      
-      # Recognize the live Alpine root prompt. OCR may misread the tilde in "~#".
-      def guest_console_prompt?(text : String) : Bool
-        line = text.lines.reverse_each
-          .map { |candidate| normalized_guest_console_line(candidate) }
-          .find { |candidate| !candidate.empty? }
-      
-        !!(line && line.includes?("localhost") && line.ends_with?("#"))
-      end
-      
-      # Return only the output belonging to the latest command. The console keeps
-      # previous commands and errors visible, so scanning the whole OCR region can
-      # mistake an old "not found" message for a failure of the current command.
-      def guest_console_command_output(text : String) : String
-        lines = text.lines
-        prompt_index = lines.rindex do |candidate|
-          normalized = normalized_guest_console_line(candidate)
-          normalized.includes?("localhost") && normalized.ends_with?("#")
-        end
-        return "" unless prompt_index
-      
-        command_index = lines[0...prompt_index].rindex do |candidate|
-          normalized = normalized_guest_console_line(candidate)
-          normalized.includes?("localhost") &&
-            normalized.includes?("#") &&
-            !normalized.ends_with?("#")
-        end
-        return "" unless command_index
-      
-        lines[(command_index + 1)...prompt_index].join("\n").strip
-      end
-      
-      # Command completion means that the shell prompt has returned. Errors are
-      # inspected separately, restricted to the output after the latest command.
-      def guest_console_command_complete?(text : String) : Bool
-        guest_console_prompt?(text)
-      end
-    end
-
-    module Focus
-      def focus? : Bool
-        value = ENV.fetch(FOCUS_ENV, "true").strip.downcase
-        case value
-        when "1", "true", "yes", "on"
-          true
-        when "0", "false", "no", "off"
-          false
-        else
-          raise ArgumentError.new("#{FOCUS_ENV} must be a boolean (true/false, yes/no, on/off, or 1/0); got #{value.inspect}")
-        end
-      end
-    end
-
-    module Commands
-      def initialize(@agent : Agent)
-        @definition = TmuxREPL.define("alpine") do |repl|
-          repl.on_command("ocr") do |context, arguments|
-            raise ArgumentError.new("Usage: ocr") unless arguments.empty?
-            result = @agent.interaction.latest_ocr
-            if error = result.error
-              raise "OCR failed for frame #{result.timestamp}: #{error}"
-            end
-            if result.text.strip.empty?
-              context.puts("(no text recognized)")
-            else
-              context.write(result.text)
-            end
-          end
-      
-          repl.on_command("bootstrap") do |context, arguments|
-            raise ArgumentError.new("Usage: bootstrap") unless arguments.empty?
-            if @agent.guest_provisioned?
-              context.puts("Guest is already provisioned.")
-            elsif @agent.bootstrap
-              context.puts("Guest provisioning completed.")
-            else
-              context.puts("Guest provisioning is already running.")
-            end
-          end
-      
-          repl.on_command("font") do |context, arguments|
-            height = arguments.size == 1 ? arguments[0].to_i? : nil
-            unless height
-              available = FONT_HEIGHTS.map(&.to_s).join(", ")
-              raise ArgumentError.new("Usage: font <height>; available heights: #{available}")
-            end
-            unless @agent.guest_provisioned? && @agent.guest_agent_ready?
-              raise "Guest is not ready for commands yet. Wait for bootstrap or run bootstrap to retry."
-            end
-            result = @agent.interaction.execute("setfont #{Alpine::REPL.font_path(height)}")
-            unless result.success?
-              output = [result.stdout.strip, result.stderr.strip].reject(&.empty?).join("\n")
-              details = output.empty? ? "" : ": #{output}"
-              raise "setfont failed with exit code #{result.exit_code}#{details}"
-            end
-            context.puts("Set Terminus console font height to #{height}px.")
-          end
-        end
-      end
-    end
-
-    module Lifecycle
-      def run : Nil
-        Signal::INT.trap { terminate_on_signal }
-        Signal::TERM.trap { terminate_on_signal }
-        begin
-          focus = self.class.focus?
-          @definition.start(focus: focus)
-          @started = true
-      
-          if focus
-            Log.info { "Alpine REPL started in session 'alpine'." }
-          else
-            Log.info { "Alpine REPL started in session 'alpine'; switch to it with: tmux switch-client -t alpine" }
-          end
-      
-          # Provision asynchronously so DNS, mirror, and package failures never
-          # prevent the user from entering or using the host REPL.
-          spawn do
-            begin
-              @agent.bootstrap
-            rescue error
-              Log.error { "Automatic guest bootstrap failed; the host REPL remains available. Run bootstrap to retry: #{error.message}" }
-            end
-          end
-      
-          @definition.serve
-        ensure
-          stop
-        end
-      end
-      
-      def stop : Nil
-        return if @stopped
-        @stopped = true
-        @definition.stop if @started
-      end
-      
-      private def terminate_on_signal : Nil
-        begin
-          stop
-        ensure
-          @agent.terminate
-          exit
-        end
-      end
-    end
-    FOCUS_ENV = "ALPINE_AGENT_REPL_FOCUS"
-    FONT_HEIGHTS = [12, 14, 16, 18, 20, 22, 24, 28, 32] of Int32
-    
-    @definition : TmuxREPL::Definition
-    @started = false
-    @stopped = false
-    
-    extend Font
-    extend Bootstrap
-    extend Console
-    extend Focus
-    include Commands
-    include Lifecycle
   end
 end
