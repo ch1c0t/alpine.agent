@@ -710,16 +710,132 @@ module Alpine
   end
 
   class Run
-    # One directory per invocation. The shared APK cache deliberately lives elsewhere.
-      getter id : String
-      getter directory : String
-      getter metadata_path : String
-      getter bootstrap_log_path : String
-      getter guest_console_directory : String
-      getter ocr_log_path : String
+
+    module BootSource
+      def set_boot_source(iso_path : String?, disk_paths : Array(String)) : Nil
+        @mutex.synchronize do
+          @metadata.set_boot_source(iso_path, disk_paths)
+          @store.write_metadata(@metadata)
+        end
+      end
+    end
+
+    module Bootstrap
+      def bootstrap_started : Nil
+        @mutex.synchronize do
+          @metadata.bootstrap_started
+          @store.write_metadata(@metadata)
+          @store.append_bootstrap_event("started")
+        end
+      end
+      
+      # Own the complete lifecycle of one bootstrap command, including failure events.
+      def bootstrap_step(command : String, &) : Nil
+        @mutex.synchronize do
+          @store.append_bootstrap_event("step_started", command)
+        end
+      
+        begin
+          yield
+          @mutex.synchronize do
+            @store.append_bootstrap_event("step_succeeded", command)
+          end
+        rescue error
+          @mutex.synchronize do
+            @store.append_bootstrap_event("step_failed", command, error.message)
+          end
+          raise error
+        end
+      end
+      
+      def bootstrap_succeeded : Nil
+        @mutex.synchronize do
+          @metadata.bootstrap_succeeded
+          @store.write_metadata(@metadata)
+          @store.append_bootstrap_event("succeeded")
+        end
+      end
+      
+      def bootstrap_failed(message : String) : Nil
+        @mutex.synchronize do
+          @metadata.bootstrap_failed(message)
+          @store.write_metadata(@metadata)
+          @store.append_bootstrap_event("failed", nil, message)
+        end
+      end
+    end
+
+    module Finish
+      def finish(status : String = "completed", message : String? = nil) : Nil
+        @mutex.synchronize do
+          if @metadata.finish(status, message)
+            @store.write_metadata(@metadata)
+          end
+        end
+      end
+    end
+
+    module GuestConsole
+      def record_guest_console_ocr(command : String, text : String) : Nil
+        @mutex.synchronize do
+          @store.append_guest_console_ocr(command, text)
+        end
+      end
+    end
+
+    module Initialize
+      def initialize(state_directory : String? = nil)
+        @store = Store.new(state_directory || self.class.state_directory)
+        @metadata = Metadata.new(@store.id)
+        @mutex = Mutex.new
+        @store.write_metadata(@metadata)
+      end
+    end
+
+    module Paths
+      def id : String
+        @store.id
+      end
+      
+      def directory : String
+        @store.directory
+      end
+      
+      def metadata_path : String
+        @store.metadata_path
+      end
+      
+      def bootstrap_log_path : String
+        @store.bootstrap_log_path
+      end
+      
+      def guest_console_directory : String
+        @store.guest_console_directory
+      end
+      
+      def ocr_log_path : String
+        @store.ocr_log_path
+      end
+    end
+
+      @store : Store
+      @metadata : Metadata
+      @mutex : Mutex
     
-      @state_directory : String
-      @runs_directory : String
+      def self.state_directory(xdg_state_home : String? = ENV["XDG_STATE_HOME"]?, home : String = ENV.fetch("HOME", Dir.current)) : String
+        Store.state_directory(xdg_state_home, home)
+      end
+    
+      include Initialize
+      include Paths
+      include BootSource
+      include Bootstrap
+      include GuestConsole
+      include Finish
+
+    class Metadata
+      @run_id : String
+      @host_pid : Int64
       @started_at : Time
       @finished_at : Time?
       @status : String
@@ -728,48 +844,10 @@ module Alpine
       @iso_path : String?
       @disk_paths : Array(String)
       @error : String?
-      @mutex : Mutex
-    
-      def self.state_directory(xdg_state_home : String? = ENV["XDG_STATE_HOME"]?, home : String = ENV.fetch("HOME", Dir.current)) : String
-        state_home = if xdg_state_home && xdg_state_home.starts_with?("/")
-          xdg_state_home
-        else
-          File.join(home, ".local", "state")
-        end
-    
-        File.join(state_home, "alpine.agent")
-      end
-    
-      def initialize(state_directory : String? = nil)
-        @state_directory = File.expand_path(state_directory || self.class.state_directory)
-        @runs_directory = File.join(@state_directory, "runs")
-        Dir.mkdir_p(@state_directory, 0o700)
-        File.chmod(@state_directory, 0o700)
-        Dir.mkdir_p(@runs_directory, 0o700)
-        File.chmod(@runs_directory, 0o700)
-    
+      
+      def initialize(@run_id : String)
+        @host_pid = Process.pid
         @started_at = Time.utc
-        base_id = "#{@started_at.to_s("%Y%m%dT%H%M%S")}-#{Process.pid}"
-        candidate = base_id
-        suffix = 0
-        loop do
-          candidate_directory = File.join(@runs_directory, candidate)
-          unless Dir.exists?(candidate_directory)
-            Dir.mkdir(candidate_directory, 0o700)
-            break
-          end
-          suffix += 1
-          candidate = "#{base_id}-#{suffix}"
-        end
-    
-        @id = candidate
-        @directory = File.join(@runs_directory, @id)
-        @metadata_path = File.join(@directory, "run.json")
-        @bootstrap_log_path = File.join(@directory, "bootstrap.jsonl")
-        @guest_console_directory = File.join(@directory, "guest-console")
-        Dir.mkdir(@guest_console_directory, 0o700)
-        @ocr_log_path = File.join(@guest_console_directory, "ocr.log")
-    
         @finished_at = nil
         @status = "running"
         @bootstrap_status = "pending"
@@ -777,103 +855,43 @@ module Alpine
         @iso_path = nil
         @disk_paths = [] of String
         @error = nil
-        @mutex = Mutex.new
-    
-        write_metadata
-        update_latest
       end
-    
+      
       def set_boot_source(iso_path : String?, disk_paths : Array(String)) : Nil
-        @mutex.synchronize do
-          @iso_path = iso_path
-          @disk_paths = disk_paths
-          write_metadata
-        end
+        @iso_path = iso_path
+        @disk_paths = disk_paths.dup
       end
-    
+      
       def bootstrap_started : Nil
-        @mutex.synchronize do
-          @bootstrap_status = "running"
-          @bootstrap_error = nil
-          write_metadata
-          append_bootstrap_event("started")
-        end
+        @bootstrap_status = "running"
+        @bootstrap_error = nil
       end
-    
-      def record_bootstrap_step(command : String, status : String, message : String? = nil) : Nil
-        unless ["started", "succeeded", "failed"].includes?(status)
-          raise ArgumentError.new("Invalid bootstrap step status: #{status.inspect}")
-        end
-    
-        @mutex.synchronize do
-          append_bootstrap_event("step_#{status}", command, message)
-        end
-      end
-    
+      
       def bootstrap_succeeded : Nil
-        @mutex.synchronize do
-          @bootstrap_status = "succeeded"
-          @bootstrap_error = nil
-          write_metadata
-          append_bootstrap_event("succeeded")
-        end
+        @bootstrap_status = "succeeded"
+        @bootstrap_error = nil
       end
-    
+      
       def bootstrap_failed(message : String) : Nil
-        @mutex.synchronize do
-          @bootstrap_status = "failed"
-          @bootstrap_error = message
-          write_metadata
-          append_bootstrap_event("failed", nil, message)
-        end
+        @bootstrap_status = "failed"
+        @bootstrap_error = message
       end
-    
-      def record_guest_console_ocr(command : String, text : String) : Nil
-        @mutex.synchronize do
-          File.open(@ocr_log_path, "a") do |file|
-            file.puts("[#{timestamp}] #{command}")
-            file.puts(text)
-            file.puts
-          end
-        end
+      
+      def finish(status : String, message : String? = nil) : Bool
+        return false if @finished_at
+      
+        @status = status
+        @error = message
+        @finished_at = Time.utc
+        true
       end
-    
-      def finish(status : String = "completed", message : String? = nil) : Nil
-        @mutex.synchronize do
-          unless @finished_at
-            @status = status
-            @error = message
-            @finished_at = Time.utc
-            write_metadata
-          end
-        end
-      end
-    
-      private def timestamp : String
-        Time.utc.to_s("%Y-%m-%dT%H:%M:%SZ")
-      end
-    
-      private def append_bootstrap_event(event : String, command : String? = nil, message : String? = nil) : Nil
-        line = JSON.build do |json|
-          json.object do
-            json.field "timestamp", timestamp
-            json.field "event", event
-            json.field "command", command
-            json.field "message", message
-          end
-        end
-    
-        File.open(@bootstrap_log_path, "a") do |file|
-          file.puts(line)
-        end
-      end
-    
-      private def write_metadata : Nil
-        contents = JSON.build do |json|
+      
+      def to_json : String
+        JSON.build do |json|
           json.object do
             json.field "schema_version", 1
-            json.field "run_id", @id
-            json.field "host_pid", Process.pid
+            json.field "run_id", @run_id
+            json.field "host_pid", @host_pid
             json.field "started_at", @started_at.to_s
             json.field "finished_at", @finished_at.try(&.to_s)
             json.field "status", @status
@@ -884,14 +902,100 @@ module Alpine
             json.field "error", @error
           end
         end
-    
-        File.write(@metadata_path, contents + "\n")
       end
-    
-      private def update_latest : Nil
-        temporary_path = File.join(@state_directory, ".latest-#{@id}")
+    end
+
+    class Store
+      getter id : String
+      getter directory : String
+      getter metadata_path : String
+      getter bootstrap_log_path : String
+      getter guest_console_directory : String
+      getter ocr_log_path : String
+      
+      def self.state_directory(xdg_state_home : String? = ENV["XDG_STATE_HOME"]?, home : String = ENV.fetch("HOME", Dir.current)) : String
+        state_home = if xdg_state_home && xdg_state_home.starts_with?("/")
+          xdg_state_home
+        else
+          File.join(home, ".local", "state")
+        end
+      
+        File.join(state_home, "alpine.agent")
+      end
+      
+      def initialize(state_directory : String)
+        state_directory = File.expand_path(state_directory)
+        runs_directory = File.join(state_directory, "runs")
+      
+        Dir.mkdir_p(state_directory, 0o700)
+        File.chmod(state_directory, 0o700)
+        Dir.mkdir_p(runs_directory, 0o700)
+        File.chmod(runs_directory, 0o700)
+      
+        @id = create_run_directory(runs_directory)
+        @directory = File.join(runs_directory, @id)
+        @metadata_path = File.join(@directory, "run.json")
+        @bootstrap_log_path = File.join(@directory, "bootstrap.jsonl")
+        @guest_console_directory = File.join(@directory, "guest-console")
+        Dir.mkdir(@guest_console_directory, 0o700)
+        @ocr_log_path = File.join(@guest_console_directory, "ocr.log")
+      
+        update_latest(state_directory)
+      end
+      
+      def write_metadata(metadata : Metadata) : Nil
+        File.write(@metadata_path, metadata.to_json + "\n")
+      end
+      
+      def append_bootstrap_event(event : String, command : String? = nil, message : String? = nil) : Nil
+        line = JSON.build do |json|
+          json.object do
+            json.field "timestamp", timestamp
+            json.field "event", event
+            json.field "command", command
+            json.field "message", message
+          end
+        end
+      
+        File.open(@bootstrap_log_path, "a") do |file|
+          file.puts(line)
+        end
+      end
+      
+      def append_guest_console_ocr(command : String, text : String) : Nil
+        File.open(@ocr_log_path, "a") do |file|
+          file.puts("[#{timestamp}] #{command}")
+          file.puts(text)
+          file.puts
+        end
+      end
+      
+      private def create_run_directory(runs_directory : String) : String
+        timestamp = Time.utc.to_s("%Y%m%dT%H%M%S")
+        prefix = "#{timestamp}-#{Process.pid}"
+        suffix = 0
+      
+        loop do
+          id = suffix == 0 ? prefix : "#{prefix}-#{suffix}"
+          directory = File.join(runs_directory, id)
+          unless Dir.exists?(directory)
+            Dir.mkdir(directory, 0o700)
+            return id
+          end
+          suffix += 1
+        end
+      end
+      
+      private def update_latest(state_directory : String) : Nil
+        temporary_path = File.join(state_directory, ".latest-#{@id}")
         File.symlink(File.join("runs", @id), temporary_path)
-        File.rename(temporary_path, File.join(@state_directory, "latest"))
+        File.rename(temporary_path, File.join(state_directory, "latest"))
       end
+      
+      private def timestamp : String
+        Time.utc.to_s("%Y-%m-%dT%H:%M:%SZ")
+      end
+    end
+
   end
 end
