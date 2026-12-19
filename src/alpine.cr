@@ -99,6 +99,7 @@ module Alpine
         end
       end
     end
+  
     module GuestAgent
       def guest_agent_ready? : Bool
         guest_agent_connected?
@@ -697,7 +698,6 @@ module Alpine
   end
 
   class Run
-
     module BootSource
       def set_boot_source(iso_path : String?, disk_paths : Array(String)) : Nil
         @mutex.synchronize do
@@ -706,7 +706,7 @@ module Alpine
         end
       end
     end
-
+  
     module Bootstrap
       def bootstrap_started : Nil
         @mutex.synchronize do
@@ -751,7 +751,7 @@ module Alpine
         end
       end
     end
-
+  
     module Finish
       def finish(status : String = "completed", message : String? = nil) : Nil
         @mutex.synchronize do
@@ -761,7 +761,7 @@ module Alpine
         end
       end
     end
-
+  
     module GuestConsole
       def record_guest_console_ocr(command : String, text : String) : Nil
         @mutex.synchronize do
@@ -769,7 +769,7 @@ module Alpine
         end
       end
     end
-
+  
     module Initialize
       def initialize(state_directory : String? = nil)
         @store = Store.new(state_directory || self.class.state_directory)
@@ -778,7 +778,7 @@ module Alpine
         @store.write_metadata(@metadata)
       end
     end
-
+  
     module Paths
       def id : String
         @store.id
@@ -804,23 +804,23 @@ module Alpine
         @store.ocr_log_path
       end
     end
-
-      # Metadata holds the run state; Store owns its files and diagnostic logs.
-      @store : Store
-      @metadata : Metadata
-      @mutex : Mutex
+  
+    # Metadata holds the run state; Store owns its files and diagnostic logs.
+    @store : Store
+    @metadata : Metadata
+    @mutex : Mutex
     
-      def self.state_directory(xdg_state_home : String? = ENV["XDG_STATE_HOME"]?, home : String = ENV.fetch("HOME", Dir.current)) : String
-        Store.state_directory(xdg_state_home, home)
-      end
+    def self.state_directory(xdg_state_home : String? = ENV["XDG_STATE_HOME"]?, home : String = ENV.fetch("HOME", Dir.current)) : String
+      Store.state_directory(xdg_state_home, home)
+    end
     
-      include Initialize
-      include Paths
-      include BootSource
-      include Bootstrap
-      include GuestConsole
-      include Finish
-
+    include Initialize
+    include Paths
+    include BootSource
+    include Bootstrap
+    include GuestConsole
+    include Finish
+  
     class Metadata
       @run_id : String
       @host_pid : Int64
@@ -892,7 +892,7 @@ module Alpine
         end
       end
     end
-
+  
     class Store
       getter id : String
       getter directory : String
@@ -984,6 +984,5 @@ module Alpine
         Time.utc.to_s("%Y-%m-%dT%H:%M:%SZ")
       end
     end
-
   end
 end
