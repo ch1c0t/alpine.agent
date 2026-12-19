@@ -14,7 +14,7 @@ def initialize
     end
   rescue error
     @run.finish("failed", error.message)
-    raise
+    raise error
   end
 
   @run.set_boot_source(iso_path, iso_path ? [] of String : disks)
@@ -46,5 +46,5 @@ private def initialize_guest_resources(iso_path : String?) : Tuple(QEMU::VM, Alp
   {vm, package_cache, interaction}
 rescue error
   @run.finish("failed", error.message)
-  raise
+  raise error
 end

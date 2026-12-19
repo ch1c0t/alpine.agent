@@ -36,7 +36,7 @@ def bootstrap : Bool
         @run.record_bootstrap_step("wait for QEMU Guest Agent", "succeeded")
       rescue error
         @run.record_bootstrap_step("wait for QEMU Guest Agent", "failed", error.message)
-        raise
+        raise error
       end
 
       execute_bootstrap_guest_step("true", 5.seconds)
@@ -79,7 +79,7 @@ private def execute_bootstrap_console_step(command : String, timeout : Time::Spa
   @run.record_bootstrap_step(command, "succeeded")
 rescue error
   @run.record_bootstrap_step(command, "failed", error.message)
-  raise
+  raise error
 end
 
 private def execute_bootstrap_guest_step(command : String, timeout : Time::Span = 30.seconds) : Nil
@@ -88,5 +88,5 @@ private def execute_bootstrap_guest_step(command : String, timeout : Time::Span 
   @run.record_bootstrap_step(command, "succeeded")
 rescue error
   @run.record_bootstrap_step(command, "failed", error.message)
-  raise
+  raise error
 end

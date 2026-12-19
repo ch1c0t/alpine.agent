@@ -56,7 +56,7 @@ module Alpine
               @run.record_bootstrap_step("wait for QEMU Guest Agent", "succeeded")
             rescue error
               @run.record_bootstrap_step("wait for QEMU Guest Agent", "failed", error.message)
-              raise
+              raise error
             end
       
             execute_bootstrap_guest_step("true", 5.seconds)
@@ -99,7 +99,7 @@ module Alpine
         @run.record_bootstrap_step(command, "succeeded")
       rescue error
         @run.record_bootstrap_step(command, "failed", error.message)
-        raise
+        raise error
       end
       
       private def execute_bootstrap_guest_step(command : String, timeout : Time::Span = 30.seconds) : Nil
@@ -108,7 +108,7 @@ module Alpine
         @run.record_bootstrap_step(command, "succeeded")
       rescue error
         @run.record_bootstrap_step(command, "failed", error.message)
-        raise
+        raise error
       end
     end
 
@@ -243,7 +243,7 @@ module Alpine
           end
         rescue error
           @run.finish("failed", error.message)
-          raise
+          raise error
         end
       
         @run.set_boot_source(iso_path, iso_path ? [] of String : disks)
@@ -275,7 +275,7 @@ module Alpine
         {vm, package_cache, interaction}
       rescue error
         @run.finish("failed", error.message)
-        raise
+        raise error
       end
     end
     module Terminate
@@ -295,7 +295,7 @@ module Alpine
           @terminated
         rescue error
           @run.finish("failed", error.message)
-          raise
+          raise error
         end
       end
     end
