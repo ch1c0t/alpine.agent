@@ -79,7 +79,7 @@ Bootstrap has two stages, separated by one explicit handoff:
    installs the agent.
 2. **QEMU Guest Agent:** the host waits for the agent, verifies that commands
    execute successfully, then uses the agent for all remaining provisioning:
-   installing `font-terminus` and `kbd`, and applying the 32px Terminus font.
+   installing `font-terminus` and `kbd`, and applying the 24px Terminus font.
 
 The guest console is only the bootstrap transport. Once QEMU Guest Agent is
 available, provisioning no longer simulates keyboard input.
