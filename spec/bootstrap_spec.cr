@@ -186,14 +186,15 @@ describe Alpine::Agent::Bootstrap do
       provisioner = FakeProvisioner.new(events)
       bootstrap = Alpine::Agent::Bootstrap.new(run, console_setup, guest_agent, provisioner)
 
-      attempt = spawn { bootstrap.bootstrap }
+      result = Channel(Bool).new
+      spawn { result.send(bootstrap.bootstrap) }
       started.receive
 
       bootstrap.state.should eq(Alpine::Agent::Bootstrap::State::Running)
       bootstrap.bootstrap.should be_false
 
       release.send(nil)
-      attempt.get.should be_true
+      result.receive.should be_true
       console_setup.calls.should eq(1)
       provisioner.calls.should eq(1)
     end
