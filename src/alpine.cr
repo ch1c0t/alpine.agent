@@ -17,16 +17,35 @@ module Alpine
       end
     end
   
-    module Bootstrap
-      # Guest bootstrap has one handoff point:
-      # 1. Use the interactive console to install and start QEMU Guest Agent.
-      # 2. Use QEMU Guest Agent for all remaining provisioning.
+    class Bootstrap
+      @vm : QEMU::VM
+      @interaction : QEMU::Interaction
+      @run : Alpine::Run
+      @package_cache : Alpine::PackageCache?
+      @console : Console
+      @mutex : Mutex
+      @running : Bool
+      @provisioned : Bool
+
+      def initialize(
+        @vm : QEMU::VM,
+        @interaction : QEMU::Interaction,
+        @run : Alpine::Run,
+        @package_cache : Alpine::PackageCache?
+      )
+        @console = Console.new(@vm, @interaction, @run)
+        @mutex = Mutex.new
+        @running = false
+        @provisioned = false
+      end
+
+      # Own the lifecycle of a bootstrap attempt, including its persisted outcome.
       def bootstrap : Bool
-        should_bootstrap = @bootstrap_mutex.synchronize do
-          if @bootstrap_running || @guest_provisioned
+        should_bootstrap = @mutex.synchronize do
+          if @running || @provisioned
             false
           else
-            @bootstrap_running = true
+            @running = true
             true
           end
         end
@@ -42,7 +61,7 @@ module Alpine
 
           provision_guest
 
-          @bootstrap_mutex.synchronize { @guest_provisioned = true }
+          @mutex.synchronize { @provisioned = true }
           @run.bootstrap_succeeded
           Log.info { "Guest provisioning completed; the 32px Terminus font is active" }
           true
@@ -52,17 +71,23 @@ module Alpine
           rescue
             ""
           end
-          details = screen_text.empty? ? "" : "\nGuest console: #{screen_text}"
+          details = screen_text.empty? ? "" : "\\nGuest console: #{screen_text}"
           message = "Guest bootstrap failed: #{error.message}#{details}"
           @run.bootstrap_failed(message)
           raise message
         ensure
-          @bootstrap_mutex.synchronize { @bootstrap_running = false }
+          @mutex.synchronize { @running = false }
         end
       end
 
-      def guest_provisioned? : Bool
-        @bootstrap_mutex.synchronize { @guest_provisioned }
+      def provisioned? : Bool
+        @mutex.synchronize { @provisioned }
+      end
+
+      def guest_agent_ready? : Bool
+        guest_agent_connected?
+      rescue
+        false
       end
 
       # Stage 1: the guest console is the only available transport until QGA starts.
@@ -70,7 +95,7 @@ module Alpine
         Log.info { "Bootstrap stage 1/2: configure networking and start QEMU Guest Agent through the console" }
         cache_directory = @package_cache.try(&.guest_directory)
 
-        Alpine::GuestAgentBootstrapPlan.console_steps(cache_directory).each do |step|
+        Plan.console_steps(cache_directory).each do |step|
           Log.info { "Running guest-console bootstrap step: #{step[:command]}" }
           execute_bootstrap_console_step(step[:command], step[:timeout])
           verify_guest_package_cache(cache_directory) if step[:verify_shared_cache] && cache_directory
@@ -101,21 +126,13 @@ module Alpine
       end
 
       private def execute_bootstrap_console_step(command : String, timeout : Time::Span) : Nil
-        @run.bootstrap_step(command) { execute_guest_console_command(command, timeout) }
+        @run.bootstrap_step(command) { @console.execute(command, timeout) }
       end
 
       private def execute_bootstrap_guest_step(command : String, timeout : Time::Span = 30.seconds) : Nil
         @run.bootstrap_step(command) { execute_guest_command(command, timeout) }
       end
-    end
-  
-    module GuestAgent
-      def guest_agent_ready? : Bool
-        guest_agent_connected?
-      rescue
-        false
-      end
-      
+
       private def guest_agent_connected? : Bool
         response = @vm.execute_qmp("query-chardev")
         chardevs = response.as_h["return"]?.try(&.as_a) || [] of JSON::Any
@@ -126,7 +143,7 @@ module Alpine
           label == "qga0" && frontend_open == true
         end
       end
-      
+
       private def wait_for_guest_agent(timeout : Time::Span) : Nil
         deadline = Time.instant + timeout
         last_error = nil.as(String?)
@@ -143,79 +160,116 @@ module Alpine
           sleep 250.milliseconds
         end
       end
-      
+
       private def execute_guest_command(command : String, timeout : Time::Span = 30.seconds) : QEMU::CommandResult
         result = @interaction.execute(command, timeout)
         return result if result.success?
-        output = [result.stdout.strip, result.stderr.strip].reject(&.empty?).join("\n")
+        output = [result.stdout.strip, result.stderr.strip].reject(&.empty?).join("\\n")
         details = output.empty? ? "" : ": #{output}"
         raise "Guest command failed with exit code #{result.exit_code}#{details}"
       end
-    end
-  
-    module GuestConsole
-      private def execute_guest_console_command(command : String, timeout : Time::Span) : String
-        deadline = Time.instant + timeout
-        region = XephyrContext::ScreenRegion.from_symbol(:third_quadrant)
-        # wait_until counts the trigger duration. Reserve typing time separately so
-        # one QMP round-trip per character does not consume the command's wait budget.
-        remaining = deadline - Time.instant + Alpine::GuestConsole.input_timeout(command)
-        if remaining <= 0.seconds
-          raise "Timed out waiting for the guest shell prompt after #{command.inspect}"
+
+
+      class Console
+        @vm : QEMU::VM
+        @interaction : QEMU::Interaction
+        @run : Alpine::Run
+
+        def initialize(@vm : QEMU::VM, @interaction : QEMU::Interaction, @run : Alpine::Run)
         end
 
-        # Keep the exact OCR frame whose text satisfied the root-prompt predicate.
-        matched_text : String? = nil
-        matcher = ->(recognized_text : String) {
-          if Alpine::GuestConsole.prompt?(recognized_text)
-            matched_text = recognized_text
-            true
-          else
-            false
+        def execute(command : String, timeout : Time::Span) : String
+          deadline = Time.instant + timeout
+          region = XephyrContext::ScreenRegion.from_symbol(:third_quadrant)
+          # wait_until counts the trigger duration. Reserve typing time separately so
+          # one QMP round-trip per character does not consume the command's wait budget.
+          remaining = deadline - Time.instant + Alpine::GuestConsole.input_timeout(command)
+          if remaining <= 0.seconds
+            raise "Timed out waiting for the guest shell prompt after #{command.inspect}"
           end
-        }
 
-        @interaction.text_recognition.wait_until(
-          "guest root shell prompt after #{command.inspect}",
-          remaining,
-          region,
-          matcher
-        ) do
-          type_guest_console_command(command)
-          @vm.send_key("ret")
+          # Keep the exact OCR frame whose text satisfied the root-prompt predicate.
+          matched_text : String? = nil
+          matcher = ->(recognized_text : String) {
+            if Alpine::GuestConsole.prompt?(recognized_text)
+              matched_text = recognized_text
+              true
+            else
+              false
+            end
+          }
+
+          @interaction.text_recognition.wait_until(
+            "guest root shell prompt after #{command.inspect}",
+            remaining,
+            region,
+            matcher
+          ) do
+            type_command(command)
+            @vm.send_key("ret")
+          end
+
+          unless matched_text
+            raise "Guest-console wait returned without retaining the matched prompt after #{command.inspect}"
+          end
+          text = matched_text.not_nil!
+          @run.record_guest_console_ocr(command, text)
+
+          command_output = Alpine::GuestConsole.command_output(text)
+          if Alpine::GuestConsole.command_error?(command_output)
+            raise "Guest console command failed: #{command.inspect}. Command output: #{command_output}. Last guest-console OCR: #{text}"
+          end
+          text
         end
 
-        unless matched_text
-          raise "Guest-console wait returned without retaining the matched prompt after #{command.inspect}"
+        # Send one character at a time so the guest keyboard driver sees distinct key-down and key-up transitions.
+        private def type_command(command : String) : Nil
+          command.each_char do |character|
+            keycodes = Alpine::GuestConsole.keycodes(character)
+            send_keycodes(keycodes, command)
+          end
         end
-        text = matched_text.not_nil!
-        @run.record_guest_console_ocr(command, text)
 
-        command_output = Alpine::GuestConsole.command_output(text)
-        if Alpine::GuestConsole.command_error?(command_output)
-          raise "Guest console command failed: #{command.inspect}. Command output: #{command_output}. Last guest-console OCR: #{text}"
+        # QMP send-key releases a key asynchronously; wait beyond its hold interval before sending the next character.
+        private def send_keycodes(keycodes : Array(String), command : String) : Nil
+          keys = keycodes.map { |keycode| {"type" => "qcode", "data" => keycode} }
+          arguments = JSON.parse({"keys" => keys, "hold-time" => 50}.to_json).as_h
+          response = @vm.execute_qmp("send-key", arguments)
+
+          if error = response.as_h["error"]?
+            raise "QEMU rejected guest-console input for #{command.inspect} (#{keycodes.inspect}): #{error}"
+          end
+          sleep 75.milliseconds
         end
-        text
+
       end
 
-      # Send one character at a time so the guest keyboard driver sees distinct key-down and key-up transitions.
-      private def type_guest_console_command(command : String) : Nil
-        command.each_char do |character|
-          keycodes = Alpine::GuestConsole.keycodes(character)
-          send_guest_console_keycodes(keycodes, command)
-        end
-      end
+      class Plan
+        # Ordered commands that must run through the login console before QEMU Guest Agent exists.
+        # After this plan completes, all remaining guest commands use the QGA API.
+        alias Step = NamedTuple(command: String, timeout: Time::Span, verify_shared_cache: Bool)
 
-      # QMP send-key releases a key asynchronously; wait beyond its hold interval before sending the next character.
-      private def send_guest_console_keycodes(keycodes : Array(String), command : String) : Nil
-        keys = keycodes.map { |keycode| {"type" => "qcode", "data" => keycode} }
-        arguments = JSON.parse({"keys" => keys, "hold-time" => 50}.to_json).as_h
-        response = @vm.execute_qmp("send-key", arguments)
+        def self.console_steps(cache_directory : String? = nil) : Array(Step)
+          steps = [
+            {command: "setup-interfaces -ar", timeout: 120.seconds, verify_shared_cache: false},
+            {command: "setup-apkrepos -1c", timeout: 120.seconds, verify_shared_cache: false},
+          ] of Step
 
-        if error = response.as_h["error"]?
-          raise "QEMU rejected guest-console input for #{command.inspect} (#{keycodes.inspect}): #{error}"
+          if cache_directory
+            steps << {command: "modprobe 9pnet_virtio", timeout: 30.seconds, verify_shared_cache: false}
+            steps << {command: "ls -d /sys/module/9pnet_virtio", timeout: 10.seconds, verify_shared_cache: false}
+            steps << {command: "mkdir -p /mnt/shared", timeout: 30.seconds, verify_shared_cache: false}
+            steps << {command: "mount -t 9p -o trans=virtio shared0 /mnt/shared", timeout: 30.seconds, verify_shared_cache: true}
+            steps << {command: Alpine::PackageCache.apk_add_command(cache_directory, ["qemu-guest-agent", "qemu-guest-agent-openrc"]), timeout: 180.seconds, verify_shared_cache: false}
+          else
+            steps << {command: "apk add qemu-guest-agent qemu-guest-agent-openrc", timeout: 180.seconds, verify_shared_cache: false}
+          end
+
+          steps << {command: "rc-update add qemu-guest-agent default", timeout: 30.seconds, verify_shared_cache: false}
+          steps << {command: "rc-service qemu-guest-agent start", timeout: 30.seconds, verify_shared_cache: false}
+          steps
         end
-        sleep 75.milliseconds
+
       end
     end
   
@@ -252,9 +306,7 @@ module Alpine
           Log.info { "Persistent Alpine APK cache is disabled for this boot source" }
         end
       
-        @bootstrap_mutex = Mutex.new
-        @bootstrap_running = false
-        @guest_provisioned = false
+        @bootstrapper = Bootstrap.new(@vm, @interaction, @run, @package_cache)
         @terminated = false
       end
       
@@ -324,16 +376,27 @@ module Alpine
     @vm : QEMU::VM
     @interaction : QEMU::Interaction
     @package_cache : Alpine::PackageCache?
+    @bootstrapper : Bootstrap
     
     getter vm : QEMU::VM
     getter interaction : QEMU::Interaction
     getter run : Alpine::Run
     
+    # Keep the public Agent API small; Bootstrap owns provisioning state and behavior.
+    def bootstrap : Bool
+      @bootstrapper.bootstrap
+    end
+    
+    def guest_provisioned? : Bool
+      @bootstrapper.provisioned?
+    end
+    
+    def guest_agent_ready? : Bool
+      @bootstrapper.guest_agent_ready?
+    end
+    
     include Initialize
     include Boot
-    include Bootstrap
-    include GuestConsole
-    include GuestAgent
     include Terminate
   end
 
@@ -389,33 +452,6 @@ module Alpine
           Alpine::REPL.new(agent).run
         end
       end
-    end
-  end
-
-  class GuestAgentBootstrapPlan
-    # Commands that must run through the login console before QEMU Guest Agent exists.
-    # After this plan completes, all remaining guest commands use the QGA API.
-    alias Step = NamedTuple(command: String, timeout: Time::Span, verify_shared_cache: Bool)
-
-    def self.console_steps(cache_directory : String? = nil) : Array(Step)
-      steps = [
-        {command: "setup-interfaces -ar", timeout: 120.seconds, verify_shared_cache: false},
-        {command: "setup-apkrepos -1c", timeout: 120.seconds, verify_shared_cache: false},
-      ] of Step
-
-      if cache_directory
-        steps << {command: "modprobe 9pnet_virtio", timeout: 30.seconds, verify_shared_cache: false}
-        steps << {command: "ls -d /sys/module/9pnet_virtio", timeout: 10.seconds, verify_shared_cache: false}
-        steps << {command: "mkdir -p /mnt/shared", timeout: 30.seconds, verify_shared_cache: false}
-        steps << {command: "mount -t 9p -o trans=virtio shared0 /mnt/shared", timeout: 30.seconds, verify_shared_cache: true}
-        steps << {command: PackageCache.apk_add_command(cache_directory, ["qemu-guest-agent", "qemu-guest-agent-openrc"]), timeout: 180.seconds, verify_shared_cache: false}
-      else
-        steps << {command: "apk add qemu-guest-agent qemu-guest-agent-openrc", timeout: 180.seconds, verify_shared_cache: false}
-      end
-
-      steps << {command: "rc-update add qemu-guest-agent default", timeout: 30.seconds, verify_shared_cache: false}
-      steps << {command: "rc-service qemu-guest-agent start", timeout: 30.seconds, verify_shared_cache: false}
-      steps
     end
   end
 

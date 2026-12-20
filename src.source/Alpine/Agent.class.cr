@@ -27,14 +27,25 @@ end
 @vm : QEMU::VM
 @interaction : QEMU::Interaction
 @package_cache : Alpine::PackageCache?
+@bootstrapper : Bootstrap
 
 getter vm : QEMU::VM
 getter interaction : QEMU::Interaction
 getter run : Alpine::Run
 
+# Keep the public Agent API small; Bootstrap owns provisioning state and behavior.
+def bootstrap : Bool
+  @bootstrapper.bootstrap
+end
+
+def guest_provisioned? : Bool
+  @bootstrapper.provisioned?
+end
+
+def guest_agent_ready? : Bool
+  @bootstrapper.guest_agent_ready?
+end
+
 include Initialize
 include Boot
-include Bootstrap
-include GuestConsole
-include GuestAgent
 include Terminate
