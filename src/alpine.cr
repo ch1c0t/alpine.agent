@@ -79,8 +79,6 @@ module Alpine
       
       # Run one bootstrap attempt. Failed attempts may be retried; concurrent or
       # already-successful attempts are ignored.
-      # Run one bootstrap attempt. Failed attempts may be retried; concurrent or
-      # already-successful attempts are ignored.
       def call : Bool
         return false unless start?
       
