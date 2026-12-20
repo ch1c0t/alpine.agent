@@ -62,7 +62,8 @@ module Alpine
         @console_setup = ConsoleSetupRunner.new(console, @run, package_cache)
         @guest_agent = guest_agent
         @provisioner = GuestProvisioner.new(guest_agent, @run, package_cache)
-        initialize_state
+        @mutex = Mutex.new
+        @state = State::Pending
       end
 
       # Explicit collaborator injection keeps the lifecycle independently testable.
@@ -72,7 +73,8 @@ module Alpine
         @guest_agent : GuestAgent,
         @provisioner : Provisioner
       )
-        initialize_state
+        @mutex = Mutex.new
+        @state = State::Pending
       end
 
       # Run one bootstrap attempt. Failed attempts may be retried; concurrent or
@@ -106,7 +108,7 @@ module Alpine
           details = screen_text.empty? ? "" : "\nGuest console: #{screen_text}"
           message = "Guest bootstrap failed: #{error.message}#{details}"
           @run.bootstrap_failed(message)
-          raise message
+          raise Exception.new(message)
         end
       end
 
@@ -122,11 +124,6 @@ module Alpine
         @guest_agent.connected?
       rescue
         false
-      end
-
-      private def initialize_state : Nil
-        @mutex = Mutex.new
-        @state = State::Pending
       end
 
       private def perform : Nil
