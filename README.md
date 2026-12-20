@@ -83,6 +83,7 @@ Bootstrap has two stages, separated by one explicit handoff:
 
 The guest console is only the bootstrap transport. Once QEMU Guest Agent is
 available, provisioning no longer simulates keyboard input.
+This boundary keeps the bootstrap easy to reason about: console commands exist only to bring up QGA; every later guest operation uses the same structured command API.
 
 For an ISO whose filename identifies its Alpine release and architecture, the
 cache lives in the QEMU shared directory under:
