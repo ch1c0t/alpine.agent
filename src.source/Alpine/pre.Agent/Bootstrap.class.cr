@@ -104,11 +104,6 @@ rescue
   false
 end
 
-private def initialize_state : Nil
-  @mutex = Mutex.new
-  @state = State::Pending
-end
-
 private def perform : Nil
   if @guest_agent.connected?
     Log.info { "QEMU Guest Agent is already connected; skipping console bootstrap" }
