@@ -88,7 +88,7 @@ def bootstrap : Bool
     details = screen_text.empty? ? "" : "\nGuest console: #{screen_text}"
     message = "Guest bootstrap failed: #{error.message}#{details}"
     @run.bootstrap_failed(message)
-    raise message
+    raise Exception.new(message)
   end
 end
 
