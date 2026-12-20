@@ -49,6 +49,10 @@ def execute(command : String, timeout : Time::Span) : String
   text
 end
 
+def latest_ocr_text : String
+  @interaction.latest_ocr.text.strip
+end
+
 # Send one character at a time so the guest keyboard driver sees distinct key-down and key-up transitions.
 private def type_command(command : String) : Nil
   command.each_char do |character|
