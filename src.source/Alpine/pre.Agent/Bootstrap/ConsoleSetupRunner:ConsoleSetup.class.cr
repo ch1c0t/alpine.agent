@@ -2,18 +2,12 @@
 @run : Alpine::Run
 @package_cache : Alpine::PackageCache?
 
-def initialize(
-  @console : Alpine::Agent::Bootstrap::Console,
-  @run : Alpine::Run,
-  @package_cache : Alpine::PackageCache?
-)
+def initialize(@console : Alpine::Agent::Bootstrap::Console, @run : Alpine::Run, @package_cache : Alpine::PackageCache?)
 end
 
-# Stage 1: the guest console is the only available transport until QGA starts.
 def run : Nil
   Log.info { "Bootstrap stage 1/2: configure networking and start QEMU Guest Agent through the console" }
   cache_directory = @package_cache.try(&.guest_directory)
-
   Plan.console_steps(cache_directory).each do |step|
     Log.info { "Running guest-console bootstrap step: #{step.command}" }
     execute_console_step(step.command, step.timeout)
