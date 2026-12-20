@@ -57,41 +57,6 @@ def initialize(
   @state = State::Pending
 end
 
-# Run one bootstrap attempt. Failed attempts may be retried; concurrent or
-# already-successful attempts are ignored.
-def bootstrap : Bool
-  started = @mutex.synchronize do
-    if @state == State::Running || @state == State::Succeeded
-      false
-    else
-      @state = State::Running
-      true
-    end
-  end
-  return false unless started
-
-  begin
-    @run.bootstrap_started
-    perform
-    @run.bootstrap_succeeded
-    @mutex.synchronize { @state = State::Succeeded }
-    Log.info { "Guest provisioning completed; the 32px Terminus font is active" }
-    true
-  rescue error
-    @mutex.synchronize { @state = State::Failed }
-
-    screen_text = begin
-      @console_setup.latest_ocr_text.strip
-    rescue
-      ""
-    end
-    details = screen_text.empty? ? "" : "\nGuest console: #{screen_text}"
-    message = "Guest bootstrap failed: #{error.message}#{details}"
-    @run.bootstrap_failed(message)
-    raise Exception.new(message)
-  end
-end
-
 def state : State
   @mutex.synchronize { @state }
 end
