@@ -49,7 +49,7 @@ module Alpine
         private def succeed : Bool
           @run.bootstrap_succeeded
           @mutex.synchronize { @state = State::Succeeded }
-          Log.info { "Guest provisioning completed; the 32px Terminus font is active" }
+          Log.info { "Guest provisioning completed; the 24px Terminus font is active" }
           true
         end
 
@@ -301,7 +301,7 @@ module Alpine
           end
           execute_guest_step(package_command, 180.seconds)
         
-          font_command = "setfont #{Alpine::GuestConsole.font_path(32)}"
+          font_command = "setfont #{Alpine::GuestConsole.font_path(24)}"
           execute_guest_step(font_command)
         end
         
