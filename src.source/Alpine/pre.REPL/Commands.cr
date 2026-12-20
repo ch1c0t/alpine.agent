@@ -27,13 +27,13 @@ def initialize(@agent : Agent)
     repl.on_command("font") do |context, arguments|
       height = arguments.size == 1 ? arguments[0].to_i? : nil
       unless height
-        available = FONT_HEIGHTS.map(&.to_s).join(", ")
+        available = Alpine::GuestConsole::FONT_HEIGHTS.map(&.to_s).join(", ")
         raise ArgumentError.new("Usage: font <height>; available heights: #{available}")
       end
       unless @agent.guest_provisioned? && @agent.guest_agent_ready?
         raise "Guest is not ready for commands yet. Wait for bootstrap or run bootstrap to retry."
       end
-      result = @agent.interaction.execute("setfont #{Alpine::REPL.font_path(height)}")
+      result = @agent.interaction.execute("setfont #{Alpine::GuestConsole.font_path(height)}")
       unless result.success?
         output = [result.stdout.strip, result.stderr.strip].reject(&.empty?).join("\n")
         details = output.empty? ? "" : ": #{output}"

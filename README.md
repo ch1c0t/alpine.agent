@@ -68,11 +68,21 @@ After root login, the host alpine REPL starts immediately. Guest provisioning
 runs in the background, so DNS, mirror discovery, or package installation
 failures do not prevent entering or using the host REPL.
 
-Provisioning configures networking, mounts the QEMU 9p shared directory
-(tag `shared0`) at `/mnt/shared`, and installs QEMU Guest Agent. The
-`9pnet_virtio` kernel module is loaded before mounting. The mount is performed
-before the agent package is installed so the package manager can use the
-persistent host-side APK cache even on the first boot.
+## Guest bootstrap
+
+Bootstrap has two stages, separated by one explicit handoff:
+
+1. **Guest console:** before QEMU Guest Agent is available, the host configures
+   networking and package repositories, optionally mounts the shared 9p APK
+   cache, then installs, enables, and starts QEMU Guest Agent. When the cache is
+   used, the guest verifies that the cache directory is visible before APK
+   installs the agent.
+2. **QEMU Guest Agent:** the host waits for the agent, verifies that commands
+   execute successfully, then uses the agent for all remaining provisioning:
+   installing `font-terminus` and `kbd`, and applying the 32px Terminus font.
+
+The guest console is only the bootstrap transport. Once QEMU Guest Agent is
+available, provisioning no longer simulates keyboard input.
 
 For an ISO whose filename identifies its Alpine release and architecture, the
 cache lives in the QEMU shared directory under:
@@ -109,12 +119,6 @@ command output for common errors and verifies that the host-created cache
 directory is visible inside the guest through the 9p mount before asking APK
 to use the cache. This functional check avoids relying on exact OCR
 transcription of `/proc/mounts` paths.
-
-After the guest agent connects, all remaining guest commands use the
-structured QEMU Guest Agent execution API instead of simulated keyboard input.
-
-The remaining provisioning installs font-terminus and kbd from the shared
-cache, then applies the initial ter-132n Terminus console font.
 
 The default Virt ISO boots diskless. Package installations and runlevel changes
 made in that live guest are not persisted across reboots, but the package cache
