@@ -145,8 +145,8 @@ describe Alpine::Agent::Bootstrap do
       bootstrap = Alpine::Agent::Bootstrap.new(run, console_setup, guest_agent, provisioner)
 
       error = expect_raises(Exception) { bootstrap.bootstrap }
-      error.message.should contain("Guest bootstrap failed: network setup failed")
-      error.message.should contain("Guest console: console diagnostics")
+      error.to_s.should contain("Guest bootstrap failed: network setup failed")
+      error.to_s.should contain("Guest console: console diagnostics")
       events.should eq(["qga.connected?", "console"])
       bootstrap.state.should eq(Alpine::Agent::Bootstrap::State::Failed)
 
