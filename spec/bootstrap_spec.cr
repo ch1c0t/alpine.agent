@@ -109,7 +109,7 @@ describe Alpine::Agent::Bootstrap do
       provisioner = FakeProvisioner.new(events)
       bootstrap = Alpine::Agent::Bootstrap.new(run, console_setup, guest_agent, provisioner)
 
-      bootstrap.bootstrap.should be_true
+      bootstrap.call.should be_true
       events.should eq([
         "qga.connected?",
         "console",
@@ -130,7 +130,7 @@ describe Alpine::Agent::Bootstrap do
       provisioner = FakeProvisioner.new(events)
       bootstrap = Alpine::Agent::Bootstrap.new(run, console_setup, guest_agent, provisioner)
 
-      bootstrap.bootstrap.should be_true
+      bootstrap.call.should be_true
       events.should eq(["qga.connected?", "provision"])
       console_setup.calls.should eq(0)
     end
@@ -144,7 +144,7 @@ describe Alpine::Agent::Bootstrap do
       provisioner = FakeProvisioner.new(events)
       bootstrap = Alpine::Agent::Bootstrap.new(run, console_setup, guest_agent, provisioner)
 
-      error = expect_raises(Exception) { bootstrap.bootstrap }
+      error = expect_raises(Exception) { bootstrap.call }
       error.to_s.should contain("Guest bootstrap failed: network setup failed")
       error.to_s.should contain("Guest console: console diagnostics")
       events.should eq(["qga.connected?", "console"])
@@ -165,13 +165,13 @@ describe Alpine::Agent::Bootstrap do
       bootstrap = Alpine::Agent::Bootstrap.new(run, console_setup, guest_agent, provisioner)
 
       expect_raises(Exception, "Guest bootstrap failed: provisioning failed") do
-        bootstrap.bootstrap
+        bootstrap.call
       end
       bootstrap.state.should eq(Alpine::Agent::Bootstrap::State::Failed)
 
-      bootstrap.bootstrap.should be_true
+      bootstrap.call.should be_true
       bootstrap.state.should eq(Alpine::Agent::Bootstrap::State::Succeeded)
-      bootstrap.bootstrap.should be_false
+      bootstrap.call.should be_false
       provisioner.calls.should eq(2)
     end
   end
@@ -187,11 +187,11 @@ describe Alpine::Agent::Bootstrap do
       bootstrap = Alpine::Agent::Bootstrap.new(run, console_setup, guest_agent, provisioner)
 
       result = Channel(Bool).new
-      spawn { result.send(bootstrap.bootstrap) }
+      spawn { result.send(bootstrap.call) }
       started.receive
 
       bootstrap.state.should eq(Alpine::Agent::Bootstrap::State::Running)
-      bootstrap.bootstrap.should be_false
+      bootstrap.call.should be_false
 
       release.send(nil)
       result.receive.should be_true

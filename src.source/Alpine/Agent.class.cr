@@ -35,7 +35,7 @@ getter run : Alpine::Run
 
 # Keep the public Agent API small; Bootstrap owns provisioning state and behavior.
 def bootstrap : Bool
-  @bootstrapper.bootstrap
+  @bootstrapper.call
 end
 
 def guest_provisioned? : Bool

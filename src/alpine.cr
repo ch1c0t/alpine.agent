@@ -18,6 +18,63 @@ module Alpine
     end
   
     class Bootstrap
+      module Call
+        # Run one bootstrap attempt. Failed attempts may be retried; concurrent or
+        # already-successful attempts are ignored.
+        def call : Bool
+          return false unless start?
+
+          begin
+            @run.bootstrap_started
+            perform
+            succeed
+          rescue error
+            handle_failure(error)
+          end
+        end
+
+        # Claim the lifecycle so concurrent calls cannot start a second attempt.
+        private def start? : Bool
+          @mutex.synchronize do
+            if @state == State::Running || @state == State::Succeeded
+              false
+            else
+              @state = State::Running
+              true
+            end
+          end
+        end
+
+        # Persist success before exposing the terminal state.
+        private def succeed : Bool
+          @run.bootstrap_succeeded
+          @mutex.synchronize { @state = State::Succeeded }
+          Log.info { "Guest provisioning completed; the 32px Terminus font is active" }
+          true
+        end
+
+        # Preserve the original failure while recording the most useful console context.
+        private def handle_failure(error : Exception)
+          @mutex.synchronize { @state = State::Failed }
+          message = failure_message(error)
+          @run.bootstrap_failed(message)
+          raise Exception.new(message)
+        end
+
+        private def failure_message(error : Exception) : String
+          "Guest bootstrap failed: #{error.message}#{guest_console_details}"
+        end
+
+        private def guest_console_details : String
+          screen_text = begin
+            @console_setup.latest_ocr_text.strip
+          rescue
+            ""
+          end
+          screen_text.empty? ? "" : "\nGuest console: #{screen_text}"
+        end
+      end
+      
       enum State
         Pending
         Running
@@ -49,6 +106,8 @@ module Alpine
       @mutex : Mutex
       @state : State
       
+      include Call
+      
       # Production wiring keeps the Agent constructor small.
       def initialize(
         vm : QEMU::VM,
@@ -75,41 +134,6 @@ module Alpine
       )
         @mutex = Mutex.new
         @state = State::Pending
-      end
-      
-      # Run one bootstrap attempt. Failed attempts may be retried; concurrent or
-      # already-successful attempts are ignored.
-      def bootstrap : Bool
-        started = @mutex.synchronize do
-          if @state == State::Running || @state == State::Succeeded
-            false
-          else
-            @state = State::Running
-            true
-          end
-        end
-        return false unless started
-      
-        begin
-          @run.bootstrap_started
-          perform
-          @run.bootstrap_succeeded
-          @mutex.synchronize { @state = State::Succeeded }
-          Log.info { "Guest provisioning completed; the 32px Terminus font is active" }
-          true
-        rescue error
-          @mutex.synchronize { @state = State::Failed }
-      
-          screen_text = begin
-            @console_setup.latest_ocr_text.strip
-          rescue
-            ""
-          end
-          details = screen_text.empty? ? "" : "\nGuest console: #{screen_text}"
-          message = "Guest bootstrap failed: #{error.message}#{details}"
-          @run.bootstrap_failed(message)
-          raise Exception.new(message)
-        end
       end
       
       def state : State
@@ -142,7 +166,8 @@ module Alpine
       
         @provisioner.run
       end
-    
+      
+
       class Console
         @vm : QEMU::VM
         @interaction : QEMU::Interaction
@@ -472,7 +497,7 @@ module Alpine
     
     # Keep the public Agent API small; Bootstrap owns provisioning state and behavior.
     def bootstrap : Bool
-      @bootstrapper.bootstrap
+      @bootstrapper.call
     end
     
     def guest_provisioned? : Bool
