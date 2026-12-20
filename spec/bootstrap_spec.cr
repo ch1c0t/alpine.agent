@@ -100,6 +100,21 @@ private def with_bootstrap_run(&block : Alpine::Run ->)
   end
 end
 
+private def new_bootstrap(
+  run : Alpine::Run,
+  console_setup : Alpine::Agent::Bootstrap::ConsoleSetup,
+  guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
+  provisioner : Alpine::Agent::Bootstrap::Provisioner
+) : Alpine::Agent::Bootstrap
+  dependencies : Alpine::Agent::Bootstrap::Dependencies = {
+    run: run,
+    console_setup: console_setup,
+    guest_agent: guest_agent,
+    provisioner: provisioner,
+  }
+  Alpine::Agent::Bootstrap.new(dependencies)
+end
+
 describe Alpine::Agent::Bootstrap do
   it "runs console setup, waits for QGA, verifies command execution, then provisions" do
     with_bootstrap_run do |run|
@@ -107,7 +122,7 @@ describe Alpine::Agent::Bootstrap do
       console_setup = FakeConsoleSetup.new(events)
       guest_agent = FakeGuestAgent.new(events)
       provisioner = FakeProvisioner.new(events)
-      bootstrap = Alpine::Agent::Bootstrap.new(run, console_setup, guest_agent, provisioner)
+      bootstrap = new_bootstrap(run, console_setup, guest_agent, provisioner)
 
       bootstrap.call.should be_true
       events.should eq([
@@ -128,7 +143,7 @@ describe Alpine::Agent::Bootstrap do
       console_setup = FakeConsoleSetup.new(events)
       guest_agent = FakeGuestAgent.new(events, connected: true)
       provisioner = FakeProvisioner.new(events)
-      bootstrap = Alpine::Agent::Bootstrap.new(run, console_setup, guest_agent, provisioner)
+      bootstrap = new_bootstrap(run, console_setup, guest_agent, provisioner)
 
       bootstrap.call.should be_true
       events.should eq(["qga.connected?", "provision"])
@@ -142,7 +157,7 @@ describe Alpine::Agent::Bootstrap do
       console_setup = FakeConsoleSetup.new(events, "network setup failed")
       guest_agent = FakeGuestAgent.new(events)
       provisioner = FakeProvisioner.new(events)
-      bootstrap = Alpine::Agent::Bootstrap.new(run, console_setup, guest_agent, provisioner)
+      bootstrap = new_bootstrap(run, console_setup, guest_agent, provisioner)
 
       error = expect_raises(Exception) { bootstrap.call }
       error.to_s.should contain("Guest bootstrap failed: network setup failed")
@@ -162,7 +177,7 @@ describe Alpine::Agent::Bootstrap do
       console_setup = FakeConsoleSetup.new(events)
       guest_agent = FakeGuestAgent.new(events, connected: true)
       provisioner = FakeProvisioner.new(events, failures_remaining: 1)
-      bootstrap = Alpine::Agent::Bootstrap.new(run, console_setup, guest_agent, provisioner)
+      bootstrap = new_bootstrap(run, console_setup, guest_agent, provisioner)
 
       expect_raises(Exception, "Guest bootstrap failed: provisioning failed") do
         bootstrap.call
@@ -184,7 +199,7 @@ describe Alpine::Agent::Bootstrap do
       console_setup = FakeConsoleSetup.new(events, started: started, release: release)
       guest_agent = FakeGuestAgent.new(events)
       provisioner = FakeProvisioner.new(events)
-      bootstrap = Alpine::Agent::Bootstrap.new(run, console_setup, guest_agent, provisioner)
+      bootstrap = new_bootstrap(run, console_setup, guest_agent, provisioner)
 
       result = Channel(Bool).new
       spawn { result.send(bootstrap.call) }
