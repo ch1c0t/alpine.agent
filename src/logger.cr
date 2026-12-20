@@ -60,5 +60,4 @@ module Logger
   end
   
   configure
-  
 end
