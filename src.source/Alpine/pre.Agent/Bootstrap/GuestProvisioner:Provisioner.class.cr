@@ -20,7 +20,7 @@ def run : Nil
   end
   execute_guest_step(package_command, 180.seconds)
 
-  font_command = "setfont #{Alpine::GuestConsole.font_path(32)}"
+  font_command = "setfont #{Alpine::GuestConsole.font_path(24)}"
   execute_guest_step(font_command)
 end
 
