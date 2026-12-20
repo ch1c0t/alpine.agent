@@ -41,14 +41,14 @@ describe Alpine::GuestConsole do
 
   end
 
-  describe ".guest_console_input_timeout" do
+  describe ".input_timeout" do
     it "reserves typing time for every guest-console character" do
       command = "ls -ld /mnt/shared/alpine/apk-cache/v3.25/x86_64"
       Alpine::GuestConsole.input_timeout(command).should eq(command.size.seconds)
     end
   end
 
-  describe ".guest_console_command_error?" do
+  describe ".command_error?" do
     it "recognizes module, mount, and APK failures from the guest console" do
       [
         "modprobe: module 9pnet_virtio not found in modules.dep",
@@ -75,7 +75,7 @@ describe Alpine::GuestConsole do
     end
   end
 
-  describe ".guest_console_command_complete?" do
+  describe ".command_complete?" do
     it "does not mistake the hostname in an echoed command for completion" do
       Alpine::GuestConsole.command_complete?(
         "localhost:~# ls -d /sys/module/9pnet_virtio"
@@ -98,7 +98,7 @@ describe Alpine::GuestConsole do
     end
   end
 
-  describe ".guest_console_command_output" do
+  describe ".command_output" do
     it "extracts only the output after the latest echoed command" do
       output = Alpine::GuestConsole.command_output(
         "localhost:~# old-command\n-sh: old-command: not found\n" +
@@ -121,7 +121,7 @@ describe Alpine::GuestConsole do
     end
   end
 
-  describe ".guest_console_prompt?" do
+  describe ".prompt?" do
     it "recognizes the normal root prompt" do
       Alpine::GuestConsole.prompt?("setup complete\nlocalhost:~#").should be_true
     end

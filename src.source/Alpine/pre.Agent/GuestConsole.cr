@@ -42,6 +42,7 @@ private def execute_guest_console_command(command : String, timeout : Time::Span
   text
 end
 
+# Send one character at a time so the guest keyboard driver sees distinct key-down and key-up transitions.
 private def type_guest_console_command(command : String) : Nil
   command.each_char do |character|
     keycodes = Alpine::GuestConsole.keycodes(character)
@@ -49,6 +50,7 @@ private def type_guest_console_command(command : String) : Nil
   end
 end
 
+# QMP send-key releases a key asynchronously; wait beyond its hold interval before sending the next character.
 private def send_guest_console_keycodes(keycodes : Array(String), command : String) : Nil
   keys = keycodes.map { |keycode| {"type" => "qcode", "data" => keycode} }
   arguments = JSON.parse({"keys" => keys, "hold-time" => 50}.to_json).as_h
