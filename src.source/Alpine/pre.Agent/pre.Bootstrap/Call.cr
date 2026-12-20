@@ -28,7 +28,7 @@ end
 private def succeed : Bool
   @run.bootstrap_succeeded
   @mutex.synchronize { @state = State::Succeeded }
-  Log.info { "Guest provisioning completed; the 32px Terminus font is active" }
+  Log.info { "Guest provisioning completed; the 24px Terminus font is active" }
   true
 end
 
