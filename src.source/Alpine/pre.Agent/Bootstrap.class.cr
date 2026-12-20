@@ -42,7 +42,8 @@ def initialize(
   @console_setup = ConsoleSetupRunner.new(console, @run, package_cache)
   @guest_agent = guest_agent
   @provisioner = GuestProvisioner.new(guest_agent, @run, package_cache)
-  initialize_state
+  @mutex = Mutex.new
+  @state = State::Pending
 end
 
 # Explicit collaborator injection keeps the lifecycle independently testable.
