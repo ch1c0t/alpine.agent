@@ -29,6 +29,8 @@ end
 @mutex : Mutex
 @state : State
 
+include Call
+
 # Production wiring keeps the Agent constructor small.
 def initialize(
   vm : QEMU::VM,
@@ -87,5 +89,4 @@ private def perform : Nil
 
   @provisioner.run
 
-include Call
 end
