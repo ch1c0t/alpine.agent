@@ -53,7 +53,8 @@ def initialize(
   @guest_agent : GuestAgent,
   @provisioner : Provisioner
 )
-  initialize_state
+  @mutex = Mutex.new
+  @state = State::Pending
 end
 
 # Run one bootstrap attempt. Failed attempts may be retried; concurrent or
