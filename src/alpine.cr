@@ -71,7 +71,7 @@ module Alpine
           rescue
             ""
           end
-          details = screen_text.empty? ? "" : "\\nGuest console: #{screen_text}"
+          details = screen_text.empty? ? "" : "\nGuest console: #{screen_text}"
           message = "Guest bootstrap failed: #{error.message}#{details}"
           @run.bootstrap_failed(message)
           raise message
@@ -164,7 +164,7 @@ module Alpine
       private def execute_guest_command(command : String, timeout : Time::Span = 30.seconds) : QEMU::CommandResult
         result = @interaction.execute(command, timeout)
         return result if result.success?
-        output = [result.stdout.strip, result.stderr.strip].reject(&.empty?).join("\\n")
+        output = [result.stdout.strip, result.stderr.strip].reject(&.empty?).join("\n")
         details = output.empty? ? "" : ": #{output}"
         raise "Guest command failed with exit code #{result.exit_code}#{details}"
       end
