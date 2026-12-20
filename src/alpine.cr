@@ -106,6 +106,8 @@ module Alpine
       @mutex : Mutex
       @state : State
       
+      include Call
+      
       # Production wiring keeps the Agent constructor small.
       def initialize(
         vm : QEMU::VM,
@@ -165,8 +167,7 @@ module Alpine
         @provisioner.run
       end
       
-      include Call
-    
+
       class Console
         @vm : QEMU::VM
         @interaction : QEMU::Interaction
