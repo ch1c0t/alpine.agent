@@ -30,6 +30,7 @@ end
 @state : State
 
 include Call
+include Initialize
 
 # Production wiring keeps the Agent constructor small.
 def initialize(
@@ -48,16 +49,6 @@ def initialize(
   @state = State::Pending
 end
 
-# Explicit collaborator injection keeps the lifecycle independently testable.
-def initialize(
-  @run : Alpine::Run,
-  @console_setup : ConsoleSetup,
-  @guest_agent : GuestAgent,
-  @provisioner : Provisioner
-)
-  @mutex = Mutex.new
-  @state = State::Pending
-end
 
 def state : State
   @mutex.synchronize { @state }

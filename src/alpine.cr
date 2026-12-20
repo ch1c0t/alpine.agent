@@ -75,6 +75,19 @@ module Alpine
         end
       end
       
+      module Initialize
+        # Explicit collaborator injection keeps the lifecycle independently testable.
+        def initialize(
+          @run : Alpine::Run,
+          @console_setup : ConsoleSetup,
+          @guest_agent : GuestAgent,
+          @provisioner : Provisioner
+        )
+          @mutex = Mutex.new
+          @state = State::Pending
+        end
+      end
+      
       enum State
         Pending
         Running
@@ -107,6 +120,7 @@ module Alpine
       @state : State
       
       include Call
+      include Initialize
       
       # Production wiring keeps the Agent constructor small.
       def initialize(
@@ -121,17 +135,6 @@ module Alpine
         @console_setup = ConsoleSetupRunner.new(console, @run, package_cache)
         @guest_agent = guest_agent
         @provisioner = GuestProvisioner.new(guest_agent, @run, package_cache)
-        @mutex = Mutex.new
-        @state = State::Pending
-      end
-      
-      # Explicit collaborator injection keeps the lifecycle independently testable.
-      def initialize(
-        @run : Alpine::Run,
-        @console_setup : ConsoleSetup,
-        @guest_agent : GuestAgent,
-        @provisioner : Provisioner
-      )
         @mutex = Mutex.new
         @state = State::Pending
       end
