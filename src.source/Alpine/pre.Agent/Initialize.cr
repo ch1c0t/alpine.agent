@@ -30,9 +30,7 @@ def initialize
     Log.info { "Persistent Alpine APK cache is disabled for this boot source" }
   end
 
-  @bootstrap_mutex = Mutex.new
-  @bootstrap_running = false
-  @guest_provisioned = false
+  @bootstrapper = Bootstrap.new(@vm, @interaction, @run, @package_cache)
   @terminated = false
 end
 

@@ -1,4 +1,4 @@
-# Commands that must run through the login console before QEMU Guest Agent exists.
+# Ordered commands that must run through the login console before QEMU Guest Agent exists.
 # After this plan completes, all remaining guest commands use the QGA API.
 alias Step = NamedTuple(command: String, timeout: Time::Span, verify_shared_cache: Bool)
 
@@ -13,7 +13,7 @@ def self.console_steps(cache_directory : String? = nil) : Array(Step)
     steps << {command: "ls -d /sys/module/9pnet_virtio", timeout: 10.seconds, verify_shared_cache: false}
     steps << {command: "mkdir -p /mnt/shared", timeout: 30.seconds, verify_shared_cache: false}
     steps << {command: "mount -t 9p -o trans=virtio shared0 /mnt/shared", timeout: 30.seconds, verify_shared_cache: true}
-    steps << {command: PackageCache.apk_add_command(cache_directory, ["qemu-guest-agent", "qemu-guest-agent-openrc"]), timeout: 180.seconds, verify_shared_cache: false}
+    steps << {command: Alpine::PackageCache.apk_add_command(cache_directory, ["qemu-guest-agent", "qemu-guest-agent-openrc"]), timeout: 180.seconds, verify_shared_cache: false}
   else
     steps << {command: "apk add qemu-guest-agent qemu-guest-agent-openrc", timeout: 180.seconds, verify_shared_cache: false}
   end
