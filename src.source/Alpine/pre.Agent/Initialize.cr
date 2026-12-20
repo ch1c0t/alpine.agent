@@ -30,7 +30,11 @@ def initialize
     Log.info { "Persistent Alpine APK cache is disabled for this boot source" }
   end
 
-  @bootstrapper = Bootstrap.new(@vm, @interaction, @run, @package_cache)
+  guest_agent = Bootstrap::QMPGuestAgent.new(@vm, @interaction)
+  console = Bootstrap::Console.new(@vm, @interaction, @run)
+  console_setup = Bootstrap::ConsoleSetupRunner.new(console, @run, @package_cache)
+  provisioner = Bootstrap::GuestProvisioner.new(guest_agent, @run, @package_cache)
+  @bootstrapper = Bootstrap.new(@run, console_setup, guest_agent, provisioner)
   @terminated = false
 end
 
