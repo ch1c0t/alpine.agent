@@ -23,7 +23,7 @@ module Alpine
         # already-successful attempts are ignored.
         def call : Bool
           return false unless start?
-
+        
           begin
             @run.bootstrap_started
             perform
@@ -32,7 +32,7 @@ module Alpine
             handle_failure(error)
           end
         end
-
+        
         # Claim the lifecycle so concurrent calls cannot start a second attempt.
         private def start? : Bool
           @mutex.synchronize do
@@ -44,7 +44,7 @@ module Alpine
             end
           end
         end
-
+        
         # Persist success before exposing the terminal state.
         private def succeed : Bool
           @run.bootstrap_succeeded
@@ -52,7 +52,7 @@ module Alpine
           Log.info { "Guest provisioning completed; the 24px Terminus font is active" }
           true
         end
-
+        
         # Preserve the original failure while recording the most useful console context.
         private def handle_failure(error : Exception)
           @mutex.synchronize { @state = State::Failed }
@@ -60,11 +60,11 @@ module Alpine
           @run.bootstrap_failed(message)
           raise Exception.new(message)
         end
-
+        
         private def failure_message(error : Exception) : String
           "Guest bootstrap failed: #{error.message}#{guest_console_details}"
         end
-
+        
         private def guest_console_details : String
           screen_text = begin
             @console_setup.latest_ocr_text.strip
@@ -74,7 +74,7 @@ module Alpine
           screen_text.empty? ? "" : "\nGuest console: #{screen_text}"
         end
       end
-      
+    
       enum State
         Pending
         Running
@@ -165,9 +165,9 @@ module Alpine
         end
       
         @provisioner.run
-      end
       
-
+      end
+    
       class Console
         @vm : QEMU::VM
         @interaction : QEMU::Interaction
