@@ -19,18 +19,58 @@ module Alpine
   
     class Bootstrap
       module Call
+        # Compose the production collaborators from the QEMU runtime.
+        def self.build(
+          vm : QEMU::VM,
+          interaction : QEMU::Interaction,
+          run : Alpine::Run,
+          package_cache : Alpine::PackageCache?
+        ) : Alpine::Agent::Bootstrap
+          guest_agent = QMPGuestAgent.new(vm, interaction)
+          console = Console.new(vm, interaction, run)
+          dependencies : Dependencies = {
+            run: run,
+            console_setup: ConsoleSetupRunner.new(console, run, package_cache),
+            guest_agent: guest_agent,
+            provisioner: GuestProvisioner.new(guest_agent, run, package_cache),
+          }
+          Alpine::Agent::Bootstrap.new(dependencies)
+        end
+
         # Run one bootstrap attempt. Failed attempts may be retried; concurrent or
         # already-successful attempts are ignored.
         def call : Bool
           return false unless start?
 
           begin
-            @run.bootstrap_started
+            @dependencies[:run].bootstrap_started
             perform
             succeed
           rescue error
             handle_failure(error)
           end
+        end
+
+        # Execute one bootstrap attempt using the collaborators supplied at construction.
+        private def perform : Nil
+          dependencies = @dependencies
+          run = dependencies[:run]
+          guest_agent = dependencies[:guest_agent]
+
+          if guest_agent.connected?
+            Log.info { "QEMU Guest Agent is already connected; skipping console bootstrap" }
+          else
+            dependencies[:console_setup].run
+
+            run.bootstrap_step("wait for QEMU Guest Agent") do
+              guest_agent.wait_until_connected(30.seconds)
+            end
+            run.bootstrap_step("verify QEMU Guest Agent command execution") do
+              guest_agent.execute("true", 5.seconds)
+            end
+          end
+
+          dependencies[:provisioner].run
         end
 
         # Claim the lifecycle so concurrent calls cannot start a second attempt.
@@ -47,7 +87,7 @@ module Alpine
 
         # Persist success before exposing the terminal state.
         private def succeed : Bool
-          @run.bootstrap_succeeded
+          @dependencies[:run].bootstrap_succeeded
           @mutex.synchronize { @state = State::Succeeded }
           Log.info { "Guest provisioning completed; the 32px Terminus font is active" }
           true
@@ -57,7 +97,7 @@ module Alpine
         private def handle_failure(error : Exception)
           @mutex.synchronize { @state = State::Failed }
           message = failure_message(error)
-          @run.bootstrap_failed(message)
+          @dependencies[:run].bootstrap_failed(message)
           raise Exception.new(message)
         end
 
@@ -67,7 +107,7 @@ module Alpine
 
         private def guest_console_details : String
           screen_text = begin
-            @console_setup.latest_ocr_text.strip
+            @dependencies[:console_setup].latest_ocr_text.strip
           rescue
             ""
           end
@@ -76,12 +116,7 @@ module Alpine
       end
       
       module Initialize
-        def initialize(
-          @run : Alpine::Run,
-          @console_setup : ConsoleSetup,
-          @guest_agent : GuestAgent,
-          @provisioner : Provisioner
-        )
+        def initialize(@dependencies : Dependencies)
           @mutex = Mutex.new
           @state = State::Pending
         end
@@ -111,10 +146,14 @@ module Alpine
         abstract def run : Nil
       end
       
-      @run : Alpine::Run
-      @console_setup : ConsoleSetup
-      @guest_agent : GuestAgent
-      @provisioner : Provisioner
+      alias Dependencies = NamedTuple(
+        run: Alpine::Run,
+        console_setup: ConsoleSetup,
+        guest_agent: GuestAgent,
+        provisioner: Provisioner
+      )
+      
+      @dependencies : Dependencies
       @mutex : Mutex
       @state : State
       
@@ -130,29 +169,11 @@ module Alpine
       end
       
       def guest_agent_ready? : Bool
-        @guest_agent.connected?
+        @dependencies[:guest_agent].connected?
       rescue
         false
       end
-      
-      private def perform : Nil
-        if @guest_agent.connected?
-          Log.info { "QEMU Guest Agent is already connected; skipping console bootstrap" }
-        else
-          @console_setup.run
-      
-          @run.bootstrap_step("wait for QEMU Guest Agent") do
-            @guest_agent.wait_until_connected(30.seconds)
-          end
-          @run.bootstrap_step("verify QEMU Guest Agent command execution") do
-            @guest_agent.execute("true", 5.seconds)
-          end
-        end
-      
-        @provisioner.run
-      end
-      
-
+    end
       class Console
         @vm : QEMU::VM
         @interaction : QEMU::Interaction
@@ -404,11 +425,7 @@ module Alpine
           Log.info { "Persistent Alpine APK cache is disabled for this boot source" }
         end
       
-        guest_agent = Bootstrap::QMPGuestAgent.new(@vm, @interaction)
-        console = Bootstrap::Console.new(@vm, @interaction, @run)
-        console_setup = Bootstrap::ConsoleSetupRunner.new(console, @run, @package_cache)
-        provisioner = Bootstrap::GuestProvisioner.new(guest_agent, @run, @package_cache)
-        @bootstrapper = Bootstrap.new(@run, console_setup, guest_agent, provisioner)
+        @bootstrapper = Bootstrap::Call.build(@vm, @interaction, @run, @package_cache)
         @terminated = false
       end
       
