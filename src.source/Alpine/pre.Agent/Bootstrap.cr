@@ -51,9 +51,9 @@ private def bootstrap_guest_agent : Nil
   cache_directory = @package_cache.try(&.guest_directory)
 
   Alpine::GuestAgentBootstrapPlan.console_steps(cache_directory).each do |step|
-    Log.info { "Running guest-console bootstrap step: #{step.command}" }
-    execute_bootstrap_console_step(step.command, step.timeout)
-    verify_guest_package_cache(cache_directory) if step.verify_shared_cache && cache_directory
+    Log.info { "Running guest-console bootstrap step: #{step[:command]}" }
+    execute_bootstrap_console_step(step[:command], step[:timeout])
+    verify_guest_package_cache(cache_directory) if step[:verify_shared_cache] && cache_directory
   end
 
   @run.bootstrap_step("wait for QEMU Guest Agent") { wait_for_guest_agent(30.seconds) }
