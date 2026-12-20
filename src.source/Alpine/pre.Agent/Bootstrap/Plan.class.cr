@@ -1,24 +1,27 @@
 # Ordered commands that must run through the login console before QEMU Guest Agent exists.
 # After this plan completes, all remaining guest commands use the QGA API.
-alias Step = NamedTuple(command: String, timeout: Time::Span, verify_shared_cache: Bool)
+record Step,
+  command : String,
+  timeout : Time::Span,
+  verify_shared_cache : Bool
 
 def self.console_steps(cache_directory : String? = nil) : Array(Step)
   steps = [
-    {command: "setup-interfaces -ar", timeout: 120.seconds, verify_shared_cache: false},
-    {command: "setup-apkrepos -1c", timeout: 120.seconds, verify_shared_cache: false},
-  ] of Step
+    Step.new("setup-interfaces -ar", 120.seconds, false),
+    Step.new("setup-apkrepos -1c", 120.seconds, false),
+  ]
 
   if cache_directory
-    steps << {command: "modprobe 9pnet_virtio", timeout: 30.seconds, verify_shared_cache: false}
-    steps << {command: "ls -d /sys/module/9pnet_virtio", timeout: 10.seconds, verify_shared_cache: false}
-    steps << {command: "mkdir -p /mnt/shared", timeout: 30.seconds, verify_shared_cache: false}
-    steps << {command: "mount -t 9p -o trans=virtio shared0 /mnt/shared", timeout: 30.seconds, verify_shared_cache: true}
-    steps << {command: Alpine::PackageCache.apk_add_command(cache_directory, ["qemu-guest-agent", "qemu-guest-agent-openrc"]), timeout: 180.seconds, verify_shared_cache: false}
+    steps << Step.new("modprobe 9pnet_virtio", 30.seconds, false)
+    steps << Step.new("ls -d /sys/module/9pnet_virtio", 10.seconds, false)
+    steps << Step.new("mkdir -p /mnt/shared", 30.seconds, false)
+    steps << Step.new("mount -t 9p -o trans=virtio shared0 /mnt/shared", 30.seconds, true)
+    steps << Step.new(Alpine::PackageCache.apk_add_command(cache_directory, ["qemu-guest-agent", "qemu-guest-agent-openrc"]), 180.seconds, false)
   else
-    steps << {command: "apk add qemu-guest-agent qemu-guest-agent-openrc", timeout: 180.seconds, verify_shared_cache: false}
+    steps << Step.new("apk add qemu-guest-agent qemu-guest-agent-openrc", 180.seconds, false)
   end
 
-  steps << {command: "rc-update add qemu-guest-agent default", timeout: 30.seconds, verify_shared_cache: false}
-  steps << {command: "rc-service qemu-guest-agent start", timeout: 30.seconds, verify_shared_cache: false}
+  steps << Step.new("rc-update add qemu-guest-agent default", 30.seconds, false)
+  steps << Step.new("rc-service qemu-guest-agent start", 30.seconds, false)
   steps
 end
