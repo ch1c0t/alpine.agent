@@ -200,3 +200,20 @@ describe Alpine::Agent::Bootstrap do
     end
   end
 end
+
+describe Alpine::Agent::Bootstrap::GuestProvisioner do
+  it "applies the 24px Terminus font after installing console tools" do
+    with_bootstrap_run do |run|
+      events = [] of String
+      guest_agent = FakeGuestAgent.new(events)
+      provisioner = Alpine::Agent::Bootstrap::GuestProvisioner.new(guest_agent, run, nil)
+
+      provisioner.run
+
+      events.should eq([
+        "qga.execute:apk add font-terminus kbd",
+        "qga.execute:setfont #{Alpine::GuestConsole.font_path(24)}",
+      ])
+    end
+  end
+end
