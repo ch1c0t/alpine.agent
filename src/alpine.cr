@@ -420,8 +420,8 @@ module Alpine
               "mkdir -p \"$(dirname \"$cache\")\"",
               "artifact_tmp=\"$cache.tmp.$$\" && cp bin/cmdd " +
                 "\"$artifact_tmp\"",
-              "chmod 755 \"$artifact_tmp\"",
-              "mv -f \"$artifact_tmp\" \"$cache\"",
+              "chmod 755 \"$artifact_tmp\" && " +
+                "mv -f \"$artifact_tmp\" \"$cache\"",
               "checksum_tmp=\"$checksum.tmp.$$\" && sha256sum " +
                 "\"$cache\" > \"$checksum_tmp\"",
               "mv -f \"$checksum_tmp\" \"$checksum\"",
