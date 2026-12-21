@@ -18,7 +18,7 @@ shards:
 
   qemu:
     git: https://github.com/ch1c0t/crystal.qemu.git
-    version: 0.0.0+git.commit.602cb3e0b6ab89a57cfe821cbd3dc6563bfc0e51
+    version: 0.0.0+git.commit.9e3dfa53af80d06f76f49d937bbdd8a6105207ef
 
   queue:
     git: https://github.com/ch1c0t/crystal.queue.git
