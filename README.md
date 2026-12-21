@@ -87,10 +87,10 @@ This boundary keeps the bootstrap easy to reason about: console commands exist o
 After setting the guest font, provisioning checks the shared artifact cache for
 a static `cmdd` binary matching the pinned source revision and guest
 architecture. On a cache miss, it installs Crystal, Shards, Git, and the
-static PCRE2, Boehm GC, and YAML libraries, clones that exact revision into guest-local
+binutils and static PCRE2, Boehm GC, and YAML libraries, clones that exact revision into guest-local
 temporary storage, runs `shards install`, and builds with
-`crystal build --release --static`. It verifies that `ldd` reports a
-statically linked executable before publishing the binary, SHA-256 checksum,
+`crystal build --release --static`. It verifies that the ELF has no interpreter or dynamic library
+references before publishing the binary, SHA-256 checksum,
 and build manifest to the shared directory. Subsequent boots verify the
 cached artifact and copy it into `/usr/local/bin/cmdd` without installing
 the compiler or rebuilding. The configured APK cache is reused for compiler

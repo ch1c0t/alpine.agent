@@ -23,10 +23,12 @@ describe Alpine::Agent::Bootstrap::GuestProvisioner do
         "git checkout --detach " + Alpine::CMDD::SOURCE_REVISION
       )
       script.should contain("--release --static")
+      script.should contain("binutils")
       script.should contain("gc-static")
       script.should contain("pcre2-static")
       script.should contain("yaml-static")
-      script.should contain("statically linked")
+      script.should contain("readelf -l bin/cmdd")
+      script.should contain("readelf -d bin/cmdd")
       script.should contain("/usr/local/bin/cmdd")
     end
   end

@@ -38,7 +38,7 @@ jobs:
       - name: Verify static cmdd build for Alpine
         run: |
           docker run --rm alpine:3.25 sh -ec '
-            apk add --no-cache crystal shards git gc-static pcre2-static yaml-static
+            apk add --no-cache crystal shards git binutils gc-static pcre2-static yaml-static
             git clone https://github.com/ch1c0t/cmdd.git /tmp/cmdd
             git -C /tmp/cmdd checkout --detach ad4b7233c0f52abfed0d37cfc1f3cf8bed5e1adf
             cd /tmp/cmdd
@@ -46,7 +46,8 @@ jobs:
             shards install
             crystal build src/bin/cmdd.cr --release --static \
               --no-debug -o bin/cmdd
-            ldd bin/cmdd | grep -q "statically linked"
+            ! readelf -l bin/cmdd | grep -q INTERP
+            ! readelf -d bin/cmdd 2>&1 | grep -q NEEDED
             ./bin/cmdd --version
           '
 
