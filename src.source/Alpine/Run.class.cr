@@ -14,4 +14,5 @@ include Paths
 include BootSource
 include Bootstrap
 include GuestConsole
+include BuildLog
 include Finish

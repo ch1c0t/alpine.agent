@@ -2,22 +2,33 @@ module SpecSupport
   class GuestAgent < Alpine::Agent::Bootstrap::GuestAgent
     @events : Array(String)
     @connected : Bool
-
-    def initialize(@events : Array(String), @connected = false)
+    @streaming_error : String?
+    def initialize(
+      @events : Array(String),
+      @connected = false,
+      @streaming_error : String? = nil
+    )
     end
-
     def connected? : Bool
       @events << "qga.connected?"
       @connected
     end
-
     def wait_until_connected(timeout : Time::Span) : Nil
       @events << "qga.wait"
       @connected = true
     end
-
     def execute(command : String, timeout : Time::Span = 30.seconds) : Nil
       @events << "qga.execute:#{command}"
+    end
+    def execute_streaming(
+      command : String,
+      timeout : Time::Span = 30.seconds,
+      &on_output : Symbol, String ->
+    ) : Nil
+      @events << "qga.execute_streaming:#{command}"
+      yield :stdout, "cmdd build output\n"
+      yield :stderr, "cmdd build diagnostics\n"
+      raise @streaming_error.not_nil! if @streaming_error
     end
   end
 end

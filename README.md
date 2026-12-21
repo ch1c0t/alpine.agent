@@ -58,6 +58,8 @@ Each invocation creates a private, persistent directory under
   outcomes.
 - `guest-console/ocr.log` — OCR text captured after guest-console commands
   return to the root prompt.
+- `cmdd-build.log` — streamed guest stdout and stderr while preparing
+  the static `cmdd` binary.
 
 The `latest` symlink points to the most recently created run directory.
 Previous run directories are retained for diagnosis; they are not deleted
