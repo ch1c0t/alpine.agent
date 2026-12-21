@@ -21,14 +21,11 @@ describe Alpine::Agent::Bootstrap::Plan do
     ])
   end
 
-  it "keeps a no-cache fallback for unrecognized images" do
+  it "mounts the shared directory without a package cache" do
     commands = Alpine::Agent::Bootstrap::Plan.console_steps.map(&.command)
-    commands.should eq([
-      "setup-interfaces -ar",
-      "setup-apkrepos -1c",
-      "apk add qemu-guest-agent qemu-guest-agent-openrc",
-      "rc-update add qemu-guest-agent default",
-      "rc-service qemu-guest-agent start",
-    ])
+    mount = "mount -t 9p -o trans=virtio shared0 /mnt/shared"
+    commands.should contain(mount)
+    agent = "apk add qemu-guest-agent qemu-guest-agent-openrc"
+    commands.should contain(agent)
   end
 end

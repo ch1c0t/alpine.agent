@@ -11,7 +11,7 @@ def initialize(
   )
   @guest_agent = guest_agent
   @provisioner = GuestProvisioner.new(
-    guest_agent, @run, package_cache
+    guest_agent, @run, package_cache, vm.shared_path
   )
   @mutex = Mutex.new
   @state = State::Pending
