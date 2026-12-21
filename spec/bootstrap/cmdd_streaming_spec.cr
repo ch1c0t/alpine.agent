@@ -27,7 +27,7 @@ describe Alpine::Agent::Bootstrap::GuestProvisioner do
         agent, run, nil
       )
       error = expect_raises(Exception) { provisioner.run }
-      error.message.should contain(run.cmdd_build_log_path)
+      error.to_s.should contain(run.cmdd_build_log_path)
       File.read(run.cmdd_build_log_path).should contain(
         "cmdd build output"
       )
