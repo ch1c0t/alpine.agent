@@ -13,7 +13,8 @@ def initialize(
   @provisioner = GuestProvisioner.new(
     guest_agent, @run, package_cache
   )
-  initialize_state
+  @mutex = Mutex.new
+  @state = State::Pending
 end
 
 def initialize(
@@ -22,10 +23,6 @@ def initialize(
   @guest_agent : GuestAgent,
   @provisioner : Provisioner
 )
-  initialize_state
-end
-
-private def initialize_state : Nil
   @mutex = Mutex.new
   @state = State::Pending
 end
