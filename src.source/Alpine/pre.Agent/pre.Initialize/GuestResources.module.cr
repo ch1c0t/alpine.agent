@@ -7,4 +7,7 @@ private def initialize_guest_resources(
   end
   interaction = QEMU::Interaction.new(vm)
   {vm, cache, interaction}
+rescue error
+  @run.finish("failed", error.message)
+  raise error
 end
