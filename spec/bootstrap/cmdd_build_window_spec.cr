@@ -5,6 +5,7 @@ require "../support/state_directory"
 describe Alpine::CMDDBuildWindow do
   it "opens a detached window and reuses it on retry" do
     SpecSupport.with_state_directory do |directory|
+      Dir.mkdir_p(directory)
       capture = File.join(directory, "tmux-args")
       marker = File.join(directory, "window")
       tmux = File.join(directory, "tmux")
