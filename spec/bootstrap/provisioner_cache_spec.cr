@@ -14,6 +14,7 @@ describe Alpine::Agent::Bootstrap::GuestProvisioner do
       )
       provisioner.run
       events[1].should contain("--cache-dir #{cache.guest_directory}")
+      events.last.should contain("binutils")
       events.last.should contain("gc-static pcre2-static")
       events.last.should contain("yaml-static")
     end

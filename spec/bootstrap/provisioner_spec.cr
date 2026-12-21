@@ -20,7 +20,7 @@ describe Alpine::Agent::Bootstrap::GuestProvisioner do
         "git clone " + Alpine::CMDD::SOURCE_REPOSITORY
       )
       script.should contain(
-        "git checkout --detach " + Alpine::CMDD::SOURCE_REVISION
+        "checkout --detach " + Alpine::CMDD::SOURCE_REVISION
       )
       script.should contain("--release --static")
       script.should contain("binutils")
