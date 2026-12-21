@@ -1,4 +1,4 @@
-require "./spec_helper"
+require "spec"
 
 describe "source layout" do
   it "keeps source files below the size limits" do
@@ -6,13 +6,10 @@ describe "source layout" do
     Dir.glob("src.source/**/*").each do |path|
       next unless File.file?(path)
       lines = File.read(path).lines
-      if lines.size >= 37
-        violations << "#{path}: #{lines.size} lines"
-      end
+      violations << "#{path}: #{lines.size} lines" if lines.size >= 37
       lines.each_with_index do |line, index|
-        if line.chomp.size >= 75
-          violations << "#{path}:#{index + 1}: #{line.chomp.size} chars"
-        end
+        width = line.chomp.size
+        violations << "#{path}:#{index + 1}: #{width} chars" if width >= 75
       end
     end
     raise violations.join("\n") unless violations.empty?
