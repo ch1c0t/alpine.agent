@@ -24,13 +24,13 @@ describe Alpine::CMDDBuildWindow do
       window = Alpine::CMDDBuildWindow.new(path, tmux)
       window.start
       command = File.read(capture)
-      command.should contain("new-window\\n-d\\n-t\\n=alpine")
+      command.should contain("new-window\n-d\n-t\n=alpine")
       command.should contain("cmdd-build")
       command.should contain("tail -f -n +1")
       command.should contain("cmdd'\\''s-build.log")
       window.start
       command = File.read(capture)
-      command.should contain("respawn-window\\n-k\\n-t\\n=alpine:@7")
+      command.should contain("respawn-window\n-k\n-t\n=alpine:@7")
     end
   end
 end
