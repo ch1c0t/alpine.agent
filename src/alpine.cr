@@ -350,7 +350,7 @@ module Alpine
         end
       end
     
-      class GuestProvisioner
+      class GuestProvisioner < Provisioner
         module EnsureSharedMount
           def ensure_shared_mount : Nil
             mount_command = [
