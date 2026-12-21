@@ -399,7 +399,8 @@ module Alpine
           def build_cmdd_command : String
             packages = if cache = @package_cache
               cache.apk_add_command([
-                "crystal", "shards", "git", "gc-static", "pcre2-static", "yaml-static"
+                "crystal", "shards", "git", "gc-static",
+                "pcre2-static", "yaml-static"
               ])
             else
               "apk add crystal shards git gc-static pcre2-static yaml-static"
@@ -415,8 +416,7 @@ module Alpine
                 "crystal build src/bin/cmdd.cr --release --static " +
                 "--no-debug -o bin/cmdd",
               "linkage=\"$(ldd bin/cmdd 2>&1)\"",
-              "printf '%s\\n' \"$linkage\"",
-              "printf '%s\\n' \"$linkage\" | grep -q 'statically linked'",
+                "printf '%s\\n' \"$linkage\" | grep -q 'statically linked'",
               "mkdir -p \"$(dirname \"$cache\")\"",
               "artifact_tmp=\"$cache.tmp.$$\" && cp bin/cmdd " +
                 "\"$artifact_tmp\"",
