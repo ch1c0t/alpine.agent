@@ -6,6 +6,8 @@ def focus? : Bool
   when "0", "false", "no", "off"
     false
   else
-    raise ArgumentError.new("#{FOCUS_ENV} must be a boolean (true/false, yes/no, on/off, or 1/0); got #{value.inspect}")
+    message = "#{FOCUS_ENV} must be a boolean "
+    message += "(true/false, yes/no, on/off, or 1/0)"
+    raise ArgumentError.new("#{message}; got #{value.inspect}")
   end
 end
