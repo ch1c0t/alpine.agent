@@ -73,17 +73,28 @@ failures do not prevent entering or using the host REPL.
 Bootstrap has two stages, separated by one explicit handoff:
 
 1. **Guest console:** before QEMU Guest Agent is available, the host configures
-   networking and package repositories, optionally mounts the shared 9p APK
-   cache, then installs, enables, and starts QEMU Guest Agent. When the cache is
-   used, the guest verifies that the cache directory is visible before APK
-   installs the agent.
+   networking and package repositories, mounts the shared 9p directory, then
+   installs, enables, and starts QEMU Guest Agent. When an APK cache is
+   configured, the guest verifies that it is visible before installing QGA.
 2. **QEMU Guest Agent:** the host waits for the agent, verifies that commands
-   execute successfully, then uses the agent for all remaining provisioning:
-   installing `font-terminus` and `kbd`, and applying the 24px Terminus font.
+   execute successfully, then installs `font-terminus` and `kbd`, applies the
+   24px Terminus font, and prepares `cmdd`.
 
 The guest console is only the bootstrap transport. Once QEMU Guest Agent is
 available, provisioning no longer simulates keyboard input.
 This boundary keeps the bootstrap easy to reason about: console commands exist only to bring up QGA; every later guest operation uses the same structured command API.
+
+After setting the guest font, provisioning checks the shared artifact cache for
+a static `cmdd` binary matching the pinned source revision and guest
+architecture. On a cache miss, it installs Crystal, Shards, Git, and the
+static PCRE2 and Boehm GC libraries, clones that exact revision into guest-local
+temporary storage, runs `shards install`, and builds with
+`crystal build --release --static`. It verifies that `ldd` reports a
+statically linked executable before publishing the binary, SHA-256 checksum,
+and build manifest to the shared directory. Subsequent boots verify the
+cached artifact and copy it into `/usr/local/bin/cmdd` without installing
+the compiler or rebuilding. The configured APK cache is reused for compiler
+packages.
 
 For an ISO whose filename identifies its Alpine release and architecture, the
 cache lives in the QEMU shared directory under:

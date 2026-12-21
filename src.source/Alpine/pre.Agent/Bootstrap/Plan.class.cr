@@ -4,6 +4,7 @@ record Step,
   verify_shared_cache : Bool
 
 extend CacheSteps
+extend SharedMount
 extend ServiceSteps
 
 def self.console_steps(cache_directory : String? = nil) : Array(Step)

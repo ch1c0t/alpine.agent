@@ -350,10 +350,99 @@ module Alpine
         end
       end
     
-      class GuestProvisioner < Provisioner
+      class GuestProvisioner
+        module EnsureSharedMount
+          def ensure_shared_mount : Nil
+            mount_command = [
+              "modprobe 9pnet_virtio",
+              "mkdir -p /mnt/shared",
+              "if ! grep -q ' /mnt/shared ' /proc/mounts; then " +
+                "mount -t 9p -o trans=virtio shared0 /mnt/shared; fi",
+            ].join(" && ")
+            @run.bootstrap_step("ensure shared 9p mount") do
+              @guest_agent.execute(mount_command)
+            end
+          end
+        end
+        module CMDDPreparation
+          def prepare_cmdd : Nil
+            @run.bootstrap_step("prepare static cmdd") do
+              @guest_agent.execute(cmdd_command, 1800.seconds)
+            end
+          end
+        end
+        module CMDDCommand
+          def cmdd_command : String
+            [
+              "set -eu",
+              "cache=\"#{Alpine::CMDD::CACHE_ROOT}/" +
+                "#{Alpine::CMDD::SOURCE_REVISION}/$(uname -m)/cmdd\"",
+              "manifest=\"$cache.manifest\"",
+              "checksum=\"$cache.sha256\"",
+              "temporary=\"/usr/local/bin/.cmdd.$$\"",
+              "if [ ! -x \"$cache\" ] || [ ! -f \"$manifest\" ] || " +
+                "[ ! -f \"$checksum\" ] || ! grep -qx " +
+                "'source: #{Alpine::CMDD::SOURCE_REVISION}' \"$manifest\" || " +
+                "! grep -qx \"architecture: $(uname -m)\" \"$manifest\" || " +
+                "! grep -qx 'linkage: static' \"$manifest\" || " +
+                "! (cd \"$(dirname \"$cache\")\" && " +
+                "sha256sum -c \"$(basename \"$checksum\")\"); then",
+              build_cmdd_command,
+              "fi",
+              "cp \"$cache\" \"$temporary\"",
+              "chmod 755 \"$temporary\"",
+              "mv -f \"$temporary\" #{Alpine::CMDD::GUEST_PATH}",
+            ].join("\n")
+          end
+        end
+        module CMDDBuildCommand
+          def build_cmdd_command : String
+            packages = if cache = @package_cache
+              cache.apk_add_command([
+                "crystal", "shards", "git", "gc-static", "pcre2-static"
+              ])
+            else
+              "apk add crystal shards git gc-static pcre2-static"
+            end
+            [
+              packages,
+              "work=/tmp/cmdd-#{Alpine::CMDD::SOURCE_REVISION} && " +
+                "rm -rf \"$work\"",
+              "git clone #{Alpine::CMDD::SOURCE_REPOSITORY} \"$work\"",
+              "git -C \"$work\" checkout --detach " +
+                Alpine::CMDD::SOURCE_REVISION,
+              "cd \"$work\" && mkdir -p bin && shards install && " +
+                "crystal build src/bin/cmdd.cr --release --static " +
+                "--no-debug -o bin/cmdd",
+              "linkage=\"$(ldd bin/cmdd 2>&1)\"",
+              "printf '%s\\n' \"$linkage\"",
+              "printf '%s\\n' \"$linkage\" | grep -q 'statically linked'",
+              "mkdir -p \"$(dirname \"$cache\")\"",
+              "artifact_tmp=\"$cache.tmp.$$\" && cp bin/cmdd " +
+                "\"$artifact_tmp\"",
+              "chmod 755 \"$artifact_tmp\"",
+              "mv -f \"$artifact_tmp\" \"$cache\"",
+              "checksum_tmp=\"$checksum.tmp.$$\" && sha256sum " +
+                "\"$cache\" > \"$checksum_tmp\"",
+              "mv -f \"$checksum_tmp\" \"$checksum\"",
+              "manifest_tmp=\"$manifest.tmp.$$\"",
+              "printf 'source: %s\\narchitecture: %s\\n' " +
+                "'#{Alpine::CMDD::SOURCE_REVISION}' \"$(uname -m)\" " +
+                "> \"$manifest_tmp\"",
+              "printf 'crystal: %s\\nlinkage: static\\n' " +
+                "\"$(crystal --version | head -n 1)\" >> \"$manifest_tmp\"",
+              "mv -f \"$manifest_tmp\" \"$manifest\" && rm -rf \"$work\"",
+            ].join(" && ")
+          end
+        end
         @guest_agent : Alpine::Agent::Bootstrap::GuestAgent
         @run : Alpine::Run
         @package_cache : Alpine::PackageCache?
+        
+        include EnsureSharedMount
+        include CMDDPreparation
+        include CMDDCommand
+        include CMDDBuildCommand
         
         def initialize(
           @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
@@ -364,6 +453,7 @@ module Alpine
         
         def run : Nil
           Log.info { "Bootstrap stage 2/2: install guest tools and set font" }
+          ensure_shared_mount
           package_command = if cache = @package_cache
             cache.apk_add_command(["font-terminus", "kbd"])
           else
@@ -372,6 +462,7 @@ module Alpine
           execute_guest_step(package_command, 180.seconds)
           font_command = "setfont #{Alpine::GuestConsole.font_path(24)}"
           execute_guest_step(font_command)
+          prepare_cmdd
         end
         
         private def execute_guest_step(
@@ -383,14 +474,19 @@ module Alpine
       end
     
       class Plan
-        module CacheSteps
-          def append_cache_steps(steps, directory : String?) : Nil
-            return append_default_packages(steps) unless directory
+        module SharedMount
+          def append_shared_mount(steps, verify_cache : Bool) : Nil
             steps << Step.new("modprobe 9pnet_virtio", 30.seconds, false)
             steps << Step.new("ls -d /sys/module/9pnet_virtio", 10.seconds, false)
             steps << Step.new("mkdir -p /mnt/shared", 30.seconds, false)
             mount = "mount -t 9p -o trans=virtio shared0 /mnt/shared"
-            steps << Step.new(mount, 30.seconds, true)
+            steps << Step.new(mount, 30.seconds, verify_cache)
+          end
+        end
+        module CacheSteps
+          def append_cache_steps(steps, directory : String?) : Nil
+            append_shared_mount(steps, !directory.nil?)
+            return append_default_packages(steps) unless directory
             command = Alpine::PackageCache.apk_add_command(
               directory, ["qemu-guest-agent", "qemu-guest-agent-openrc"]
             )
@@ -402,7 +498,6 @@ module Alpine
             steps << Step.new(command, 180.seconds, false)
           end
         end
-      
         module ServiceSteps
           def append_service_steps(steps) : Nil
             steps << Step.new(
@@ -413,13 +508,13 @@ module Alpine
             )
           end
         end
-      
         record Step,
           command : String,
           timeout : Time::Span,
           verify_shared_cache : Bool
         
         extend CacheSteps
+        extend SharedMount
         extend ServiceSteps
         
         def self.console_steps(cache_directory : String? = nil) : Array(Step)
@@ -804,6 +899,13 @@ module Alpine
     extend CommandErrors
     extend Prompt
     extend Output
+  end
+
+  class CMDD
+    SOURCE_REPOSITORY = "https://github.com/ch1c0t/cmdd.git"
+    SOURCE_REVISION = "ad4b7233c0f52abfed0d37cfc1f3cf8bed5e1adf"
+    CACHE_ROOT = "/mnt/shared/alpine/bin/cmdd"
+    GUEST_PATH = "/usr/local/bin/cmdd"
   end
 
   class PackageCache
