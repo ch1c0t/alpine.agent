@@ -17,43 +17,12 @@ FORMATTER = Log::Formatter.new do |entry, io|
   Log::ShortFormat.format(entry, io)
 end
 
-@@file : File? = nil
-
 def self.attach_file(path : String) : Nil
-  file = File.open(path, "a", 0o600)
-  File.chmod(path, 0o600)
-  previous_file = @@file
-  @@file = file
-  configure
-  previous_file.try &.close
+  FileBackend.attach(path)
 end
 
 def self.detach_file : Nil
-  previous_file = @@file
-  @@file = nil
-  configure
-  previous_file.try &.close
+  FileBackend.detach
 end
 
-private def self.configure : Nil
-  # Log.setup closes the previous builder's backends, so never reuse them.
-  console_backend = Log::IOBackend.new(STDERR, formatter: FORMATTER)
-  file_backend = @@file.try do |file|
-    Log::IOBackend.new(
-      file,
-      formatter: FORMATTER,
-      dispatcher: Log::DispatchMode::Sync
-    )
-  end
-
-  Log.setup do |config|
-    config.bind "*", LOG_LEVEL, console_backend
-    config.bind "amqp.*", Log::Severity::Warn, console_backend
-    if backend = file_backend
-      config.bind "*", LOG_LEVEL, backend
-      config.bind "amqp.*", Log::Severity::Warn, backend
-    end
-  end
-end
-
-configure
+FileBackend.configure
