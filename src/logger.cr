@@ -1,6 +1,51 @@
 require "log"
 
 module Logger
+  class FileBackend
+    class Configurator
+      def self.configure(file : File?) : Nil
+        console = Log::IOBackend.new(STDERR, formatter: FORMATTER)
+        file_backend = file.try do |output|
+          Log::IOBackend.new(
+            output,
+            formatter: FORMATTER,
+            dispatcher: Log::DispatchMode::Sync
+          )
+        end
+        Log.setup do |config|
+          config.bind "*", LOG_LEVEL, console
+          config.bind "amqp.*", Log::Severity::Warn, console
+          if backend = file_backend
+            config.bind "*", LOG_LEVEL, backend
+            config.bind "amqp.*", Log::Severity::Warn, backend
+          end
+        end
+      end
+    end
+  
+    @@file : File? = nil
+    
+    def self.attach(path : String) : Nil
+      file = File.open(path, "a", 0o600)
+      File.chmod(path, 0o600)
+      previous = @@file
+      @@file = file
+      configure
+      previous.try &.close
+    end
+    
+    def self.detach : Nil
+      previous = @@file
+      @@file = nil
+      configure
+      previous.try &.close
+    end
+    
+    def self.configure : Nil
+      Configurator.configure(@@file)
+    end
+  end
+
   PROCESS_NAME = PROGRAM_NAME.split('/').last
   
   LOG_LEVEL = case ENV.fetch("XEPHYR_LOG_LEVEL", "INFO").upcase
@@ -20,44 +65,13 @@ module Logger
     Log::ShortFormat.format(entry, io)
   end
   
-  @@file : File? = nil
-  
   def self.attach_file(path : String) : Nil
-    file = File.open(path, "a", 0o600)
-    File.chmod(path, 0o600)
-    previous_file = @@file
-    @@file = file
-    configure
-    previous_file.try &.close
+    FileBackend.attach(path)
   end
   
   def self.detach_file : Nil
-    previous_file = @@file
-    @@file = nil
-    configure
-    previous_file.try &.close
+    FileBackend.detach
   end
   
-  private def self.configure : Nil
-    # Log.setup closes the previous builder's backends, so never reuse them.
-    console_backend = Log::IOBackend.new(STDERR, formatter: FORMATTER)
-    file_backend = @@file.try do |file|
-      Log::IOBackend.new(
-        file,
-        formatter: FORMATTER,
-        dispatcher: Log::DispatchMode::Sync
-      )
-    end
-  
-    Log.setup do |config|
-      config.bind "*", LOG_LEVEL, console_backend
-      config.bind "amqp.*", Log::Severity::Warn, console_backend
-      if backend = file_backend
-        config.bind "*", LOG_LEVEL, backend
-        config.bind "amqp.*", Log::Severity::Warn, backend
-      end
-    end
-  end
-  
-  configure
+  FileBackend.configure
 end
