@@ -68,7 +68,10 @@ is shared across runs, rather than being copied into per-run state.
 
 After root login, the host alpine REPL starts immediately. Guest provisioning
 runs in the background, so DNS, mirror discovery, or package installation
-failures do not prevent entering or using the host REPL.
+failures do not prevent entering or using the host REPL. During cmdd
+preparation, a detached `cmdd-build` window in the `alpine` tmux session follows
+the current run's log without changing the active REPL window. Bootstrap retries
+reuse that window.
 
 ## Guest bootstrap
 

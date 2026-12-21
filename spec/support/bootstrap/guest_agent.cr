@@ -26,8 +26,10 @@ module SpecSupport
       &on_output : Symbol, String ->
     ) : Nil
       @events << "qga.execute_streaming:#{command}"
-      yield :stdout, "cmdd build output\n"
-      yield :stderr, "cmdd build diagnostics\n"
+      yield :stdout, "cmdd build "
+      yield :stdout, "output\npartial"
+      yield :stderr, "cmdd build diag"
+      yield :stderr, "nostics\n"
       raise @streaming_error.not_nil! if @streaming_error
     end
   end

@@ -1,6 +1,7 @@
 @store : Store
 @metadata : Metadata
 @mutex : Mutex
+@cmdd_build_buffers : Hash(Symbol, String)
 
 def self.state_directory(
   xdg_state_home : String? = ENV["XDG_STATE_HOME"]?,
