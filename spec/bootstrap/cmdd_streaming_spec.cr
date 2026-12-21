@@ -8,7 +8,7 @@ describe Alpine::Agent::Bootstrap::GuestProvisioner do
       run = Alpine::Run.new(directory)
       agent = SpecSupport::GuestAgent.new(events)
       provisioner = Alpine::Agent::Bootstrap::GuestProvisioner.new(
-        agent, run
+        agent, run, nil
       )
       provisioner.run
       output = File.read(run.cmdd_build_log_path)
@@ -24,7 +24,7 @@ describe Alpine::Agent::Bootstrap::GuestProvisioner do
       run = Alpine::Run.new(directory)
       agent = SpecSupport::GuestAgent.new(events, false, "build failed")
       provisioner = Alpine::Agent::Bootstrap::GuestProvisioner.new(
-        agent, run
+        agent, run, nil
       )
       error = expect_raises(Exception) { provisioner.run }
       error.message.should contain(run.cmdd_build_log_path)
