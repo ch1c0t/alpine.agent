@@ -9,7 +9,9 @@ describe "source layout" do
       violations << "#{path}: #{lines.size} lines" if lines.size >= 37
       lines.each_with_index do |line, index|
         width = line.chomp.size
-        violations << "#{path}:#{index + 1}: #{width} chars" if width >= 75
+        if width >= 75
+          violations << "#{path}:#{index + 1}: #{width} chars"
+        end
       end
     end
     raise violations.join("\n") unless violations.empty?
