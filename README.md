@@ -81,11 +81,15 @@ Bootstrap has two stages, separated by one explicit handoff:
 2. **QEMU Guest Agent:** the host waits for the agent, verifies that commands
    execute successfully, then uses the agent for all remaining provisioning:
    installing `font-terminus` and `kbd`, applying the 24px Terminus font, then
-  copying the host `cmdd` binary into `/usr/local/bin` and making it executable.
+   transferring the host `cmdd` binary directly into `/usr/local/bin` and
+   making it executable. The binary is sent through QGA's file API, not via
+   the shared 9p directory or a guest shell copy command.
 
 The guest console is only the bootstrap transport. Once QEMU Guest Agent is
 available, provisioning no longer simulates keyboard input.
-This boundary keeps the bootstrap easy to reason about: console commands exist only to bring up QGA; every later guest operation uses the same structured command API.
+This boundary keeps the bootstrap easy to reason about: console commands exist
+only to bring up QGA; every later guest operation uses the same structured
+guest-agent transport.
 
 For an ISO whose filename identifies its Alpine release and architecture, the
 cache lives in the QEMU shared directory under:

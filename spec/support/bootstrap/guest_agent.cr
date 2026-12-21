@@ -19,5 +19,10 @@ module SpecSupport
     def execute(command : String, timeout : Time::Span = 30.seconds) : Nil
       @events << "qga.execute:#{command}"
     end
+
+    def copy_file(source_path : String, guest_path : String) : Int64
+      @events << "qga.copy_file:#{source_path}:#{guest_path}"
+      File.size(source_path)
+    end
   end
 end

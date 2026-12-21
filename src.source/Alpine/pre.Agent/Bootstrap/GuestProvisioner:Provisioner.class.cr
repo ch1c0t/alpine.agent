@@ -1,17 +1,18 @@
 @guest_agent : Alpine::Agent::Bootstrap::GuestAgent
 @run : Alpine::Run
 @package_cache : Alpine::PackageCache?
-@shared_path : String
 @cmdd_source : String?
+
+include InstallCMDD
 
 def initialize(
   @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
   @run : Alpine::Run,
   @package_cache : Alpine::PackageCache?,
-  @shared_path : String,
   @cmdd_source : String? = nil
 )
 end
+
 def run : Nil
   Log.info { "Bootstrap stage 2/2: install guest tools and set font" }
   package_command = if cache = @package_cache
@@ -22,11 +23,9 @@ def run : Nil
   execute_guest_step(package_command, 180.seconds)
   font_command = "setfont #{Alpine::GuestConsole.font_path(24)}"
   execute_guest_step(font_command)
-  Alpine::CMDD.stage(@shared_path, @cmdd_source)
-  copy = "cp #{Alpine::CMDD::GUEST_SHARED_PATH} "
-  execute_guest_step(copy + Alpine::CMDD::GUEST_PATH)
-  execute_guest_step("chmod 755 #{Alpine::CMDD::GUEST_PATH}")
+  install_cmdd(@cmdd_source)
 end
+
 private def execute_guest_step(
   command : String,
   timeout : Time::Span = 30.seconds
