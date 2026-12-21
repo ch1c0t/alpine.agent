@@ -12,6 +12,7 @@ console, and exposes a small interactive REPL.
 - A running LavinMQ instance configured for
   [global-amqp_channel](https://github.com/ch1c0t/crystal.global-amqp_channel)
 - tmux
+- `cmdd` on the host `PATH`, or configured through `CMDD_BINARY`
 
 The QEMU implementation is provided by
 [ch1c0t/crystal.qemu](https://github.com/ch1c0t/crystal.qemu).
@@ -79,7 +80,8 @@ Bootstrap has two stages, separated by one explicit handoff:
    installs the agent.
 2. **QEMU Guest Agent:** the host waits for the agent, verifies that commands
    execute successfully, then uses the agent for all remaining provisioning:
-   installing `font-terminus` and `kbd`, and applying the 24px Terminus font.
+   installing `font-terminus` and `kbd`, applying the 24px Terminus font, then
+  copying the host `cmdd` binary into `/usr/local/bin` and making it executable.
 
 The guest console is only the bootstrap transport. Once QEMU Guest Agent is
 available, provisioning no longer simulates keyboard input.
