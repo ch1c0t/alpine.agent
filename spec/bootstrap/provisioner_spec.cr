@@ -25,6 +25,7 @@ describe Alpine::Agent::Bootstrap::GuestProvisioner do
       script.should contain("--release --static")
       script.should contain("gc-static")
       script.should contain("pcre2-static")
+      script.should contain("yaml-static")
       script.should contain("statically linked")
       script.should contain("/usr/local/bin/cmdd")
     end

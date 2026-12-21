@@ -1,10 +1,10 @@
 def build_cmdd_command : String
   packages = if cache = @package_cache
     cache.apk_add_command([
-      "crystal", "shards", "git", "gc-static", "pcre2-static"
+      "crystal", "shards", "git", "gc-static", "pcre2-static", "yaml-static"
     ])
   else
-    "apk add crystal shards git gc-static pcre2-static"
+    "apk add crystal shards git gc-static pcre2-static yaml-static"
   end
   [
     packages,
