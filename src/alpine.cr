@@ -127,6 +127,12 @@ module Alpine
             command : String,
             timeout : Time::Span = 30.seconds
           ) : Nil
+        
+          abstract def execute_streaming(
+            command : String,
+            timeout : Time::Span = 30.seconds,
+            &on_output : Symbol, String ->
+          ) : Nil
         end
         
         abstract class Provisioner
@@ -351,50 +357,6 @@ module Alpine
       end
     
       class GuestProvisioner < Provisioner
-        module EnsureSharedMount
-          def ensure_shared_mount : Nil
-            mount_command = [
-              "modprobe 9pnet_virtio",
-              "mkdir -p /mnt/shared",
-              "if ! grep -q ' /mnt/shared ' /proc/mounts; then " +
-                "mount -t 9p -o trans=virtio shared0 /mnt/shared; fi",
-            ].join(" && ")
-            @run.bootstrap_step("ensure shared 9p mount") do
-              @guest_agent.execute(mount_command)
-            end
-          end
-        end
-        module CMDDPreparation
-          def prepare_cmdd : Nil
-            @run.bootstrap_step("prepare static cmdd") do
-              @guest_agent.execute(cmdd_command, 1800.seconds)
-            end
-          end
-        end
-        module CMDDCommand
-          def cmdd_command : String
-            [
-              "set -eu",
-              "cache=\"#{Alpine::CMDD::CACHE_ROOT}/" +
-                "#{Alpine::CMDD::SOURCE_REVISION}/$(uname -m)/cmdd\"",
-              "manifest=\"$cache.manifest\"",
-              "checksum=\"$cache.sha256\"",
-              "temporary=\"/usr/local/bin/.cmdd.$$\"",
-              "if [ ! -x \"$cache\" ] || [ ! -f \"$manifest\" ] || " +
-                "[ ! -f \"$checksum\" ] || ! grep -qx " +
-                "'source: #{Alpine::CMDD::SOURCE_REVISION}' \"$manifest\" || " +
-                "! grep -qx \"architecture: $(uname -m)\" \"$manifest\" || " +
-                "! grep -qx 'linkage: static' \"$manifest\" || " +
-                "! (cd \"$(dirname \"$cache\")\" && " +
-                "sha256sum -c \"$(basename \"$checksum\")\"); then",
-              build_cmdd_command,
-              "fi",
-              "cp \"$cache\" \"$temporary\"",
-              "chmod 755 \"$temporary\"",
-              "mv -f \"$temporary\" #{Alpine::CMDD::GUEST_PATH}",
-            ].join("\n")
-          end
-        end
         module CMDDBuildCommand
           def build_cmdd_command : String
             packages = if cache = @package_cache
@@ -430,6 +392,70 @@ module Alpine
             ].join(" && ")
           end
         end
+      
+        module CMDDCommand
+          def cmdd_command : String
+            [
+              "set -eu",
+              "printf '%s\\n' 'Checking static cmdd cache'",
+              "cache=\"#{Alpine::CMDD::CACHE_ROOT}/" +
+                "#{Alpine::CMDD::SOURCE_REVISION}/$(uname -m)/cmdd\"",
+              "manifest=\"$cache.manifest\"",
+              "checksum=\"$cache.sha256\"",
+              "temporary=\"/usr/local/bin/.cmdd.$$\"",
+              "if [ ! -x \"$cache\" ] || [ ! -f \"$manifest\" ] || " +
+                "[ ! -f \"$checksum\" ] || ! grep -qx " +
+                "'source: #{Alpine::CMDD::SOURCE_REVISION}' \"$manifest\" || " +
+                "! grep -qx \"architecture: $(uname -m)\" \"$manifest\" || " +
+                "! grep -qx 'linkage: static' \"$manifest\" || " +
+                "! (cd \"$(dirname \"$cache\")\" && " +
+                "sha256sum -c \"$(basename \"$checksum\")\"); then",
+              "printf '%s\\n' 'Cache miss; building static cmdd'",
+              build_cmdd_command,
+              "else",
+              "printf '%s\\n' 'Using cached static cmdd binary'",
+              "fi",
+              "cp \"$cache\" \"$temporary\"",
+              "chmod 755 \"$temporary\"",
+              "mv -f \"$temporary\" #{Alpine::CMDD::GUEST_PATH}",
+              "printf '%s\\n' 'Installed static cmdd binary'",
+            ].join("\n")
+          end
+        end
+      
+        module CMDDPreparation
+          def prepare_cmdd : Nil
+            @run.bootstrap_step("prepare static cmdd") do
+              Alpine::CMDDBuildWindow.new(@run.cmdd_build_log_path).start
+              begin
+                @guest_agent.execute_streaming(
+                  cmdd_command, 1800.seconds
+                ) do |stream, chunk|
+                  @run.record_cmdd_build_output(stream, chunk)
+                end
+              rescue error
+                raise "#{error.message}. Build log: #{@run.cmdd_build_log_path}"
+              ensure
+                @run.finish_cmdd_build_output
+              end
+            end
+          end
+        end
+      
+        module EnsureSharedMount
+          def ensure_shared_mount : Nil
+            mount_command = [
+              "modprobe 9pnet_virtio",
+              "mkdir -p /mnt/shared",
+              "if ! grep -q ' /mnt/shared ' /proc/mounts; then " +
+                "mount -t 9p -o trans=virtio shared0 /mnt/shared; fi",
+            ].join(" && ")
+            @run.bootstrap_step("ensure shared 9p mount") do
+              @guest_agent.execute(mount_command)
+            end
+          end
+        end
+      
         @guest_agent : Alpine::Agent::Bootstrap::GuestAgent
         @run : Alpine::Run
         @package_cache : Alpine::PackageCache?
@@ -469,15 +495,6 @@ module Alpine
       end
     
       class Plan
-        module SharedMount
-          def append_shared_mount(steps, verify_cache : Bool) : Nil
-            steps << Step.new("modprobe 9pnet_virtio", 30.seconds, false)
-            steps << Step.new("ls -d /sys/module/9pnet_virtio", 10.seconds, false)
-            steps << Step.new("mkdir -p /mnt/shared", 30.seconds, false)
-            mount = "mount -t 9p -o trans=virtio shared0 /mnt/shared"
-            steps << Step.new(mount, 30.seconds, verify_cache)
-          end
-        end
         module CacheSteps
           def append_cache_steps(steps, directory : String?) : Nil
             append_shared_mount(steps, !directory.nil?)
@@ -493,6 +510,7 @@ module Alpine
             steps << Step.new(command, 180.seconds, false)
           end
         end
+      
         module ServiceSteps
           def append_service_steps(steps) : Nil
             steps << Step.new(
@@ -503,6 +521,17 @@ module Alpine
             )
           end
         end
+      
+        module SharedMount
+          def append_shared_mount(steps, verify_cache : Bool) : Nil
+            steps << Step.new("modprobe 9pnet_virtio", 30.seconds, false)
+            steps << Step.new("ls -d /sys/module/9pnet_virtio", 10.seconds, false)
+            steps << Step.new("mkdir -p /mnt/shared", 30.seconds, false)
+            mount = "mount -t 9p -o trans=virtio shared0 /mnt/shared"
+            steps << Step.new(mount, 30.seconds, verify_cache)
+          end
+        end
+      
         record Step,
           command : String,
           timeout : Time::Span,
@@ -530,6 +559,19 @@ module Alpine
             timeout : Time::Span = 30.seconds
           ) : Nil
             result = @interaction.execute(command, timeout)
+            raise_command_failure(result)
+          end
+          
+          def execute_streaming(
+            command : String,
+            timeout : Time::Span = 30.seconds,
+            &on_output : Symbol, String ->
+          ) : Nil
+            result = @interaction.execute_streaming(command, timeout, &on_output)
+            raise_command_failure(result)
+          end
+          
+          private def raise_command_failure(result : QEMU::CommandResult) : Nil
             return if result.success?
             output = [result.stdout.strip, result.stderr.strip]
               .reject(&.empty?).join("\n")
@@ -800,6 +842,50 @@ module Alpine
     end
   end
 
+  class CMDD
+    SOURCE_REPOSITORY = "https://github.com/ch1c0t/cmdd.git"
+    SOURCE_REVISION = "ad4b7233c0f52abfed0d37cfc1f3cf8bed5e1adf"
+    CACHE_ROOT = "/mnt/shared/alpine/bin/cmdd"
+    GUEST_PATH = "/usr/local/bin/cmdd"
+  end
+
+  class CMDDBuildWindow
+    SESSION = "=alpine"
+    NAME = "cmdd-build"
+    
+    def initialize(@path : String, @tmux_command : String = "tmux"); end
+    
+    def start : Nil
+      target = existing_target
+      command = "exec tail -f -n +1 -- #{shell_quote(@path)}"
+      args = target ? ["respawn-window", "-k", "-t", target, command] :
+        ["new-window", "-d", "-t", SESSION, "-n", NAME, command]
+      status = Process.run(@tmux_command, args,
+        output: Process::Redirect::Close,
+        error: Process::Redirect::Close)
+      unless status.success?
+        Log.warn { "Failed to start cmdd build log window" }
+      end
+    rescue error
+      Log.warn { "Failed to start cmdd build log window: #{error}" }
+    end
+    
+    private def existing_target : String?
+      output = IO::Memory.new
+      Process.run(@tmux_command, ["list-windows", "-t", SESSION,
+        "-F", "\#{window_id}|\#{window_name}"],
+        output: output, error: Process::Redirect::Close)
+      line = output.to_s.lines.find do |entry|
+        entry.chomp.split("|", 2).last? == NAME
+      end
+      line.try { |entry| "#{SESSION}:#{entry.chomp.split("|", 2).first}" }
+    end
+    
+    private def shell_quote(value : String) : String
+      "'" + value.gsub("'", "'\\''") + "'"
+    end
+  end
+
   class GuestConsole
     module CommandErrors
       def command_error?(text : String) : Bool
@@ -894,13 +980,6 @@ module Alpine
     extend CommandErrors
     extend Prompt
     extend Output
-  end
-
-  class CMDD
-    SOURCE_REPOSITORY = "https://github.com/ch1c0t/cmdd.git"
-    SOURCE_REVISION = "ad4b7233c0f52abfed0d37cfc1f3cf8bed5e1adf"
-    CACHE_ROOT = "/mnt/shared/alpine/bin/cmdd"
-    GUEST_PATH = "/usr/local/bin/cmdd"
   end
 
   class PackageCache
@@ -1216,6 +1295,44 @@ module Alpine
       end
     end
   
+    module BuildLog
+      def record_cmdd_build_output(stream : Symbol, chunk : String) : Nil
+        return if chunk.empty?
+        @mutex.synchronize { append_complete_lines(stream, chunk) }
+      end
+      
+      def finish_cmdd_build_output : Nil
+        @mutex.synchronize do
+          output = String.build do |text|
+            @cmdd_build_buffers.each do |stream, line|
+              next if line.empty?
+              text << "[#{stream}] " << line << '\n'
+            end
+          end
+          @store.append_cmdd_build_output(output) unless output.empty?
+          @cmdd_build_buffers.clear
+        end
+      end
+      
+      private def append_complete_lines(stream : Symbol, chunk : String)
+        buffer = (@cmdd_build_buffers[stream]? || "") + chunk
+        lines = buffer.split('\n', remove_empty: false)
+        remainder = if buffer.ends_with?("\n")
+          lines.pop
+          ""
+        else
+          lines.pop? || ""
+        end
+        @cmdd_build_buffers[stream] = remainder
+        output = String.build do |text|
+          lines.each do |line|
+            text << "[#{stream}] " << line << '\n'
+          end
+        end
+        @store.append_cmdd_build_output(output) unless output.empty?
+      end
+    end
+  
     module Finish
       def finish(status : String = "completed", message : String? = nil) : Nil
         @mutex.synchronize do
@@ -1239,6 +1356,7 @@ module Alpine
         @store = Store.new(state_directory || self.class.state_directory)
         @metadata = Metadata.new(@store.id)
         @mutex = Mutex.new
+        @cmdd_build_buffers = Hash(Symbol, String).new
         @store.write_metadata(@metadata)
       end
     end
@@ -1271,11 +1389,16 @@ module Alpine
       def ocr_log_path : String
         @store.ocr_log_path
       end
+      
+      def cmdd_build_log_path : String
+        @store.cmdd_build_log_path
+      end
     end
   
     @store : Store
     @metadata : Metadata
     @mutex : Mutex
+    @cmdd_build_buffers : Hash(Symbol, String)
     
     def self.state_directory(
       xdg_state_home : String? = ENV["XDG_STATE_HOME"]?,
@@ -1289,6 +1412,7 @@ module Alpine
     include BootSource
     include Bootstrap
     include GuestConsole
+    include BuildLog
     include Finish
   
     class Metadata
@@ -1397,6 +1521,12 @@ module Alpine
         end
       end
     
+      module CMDDBuildLog
+        def append_cmdd_build_output(output : String) : Nil
+          File.open(@cmdd_build_log_path, "a") { |file| file << output }
+        end
+      end
+    
       module ConsoleLog
         def append_guest_console_ocr(command : String, text : String) : Nil
           File.open(@ocr_log_path, "a") do |file|
@@ -1448,6 +1578,9 @@ module Alpine
           @agent_log_path = File.join(@directory, "agent.log")
           File.write(@agent_log_path, "")
           File.chmod(@agent_log_path, 0o600)
+          @cmdd_build_log_path = File.join(@directory, "cmdd-build.log")
+          File.write(@cmdd_build_log_path, "")
+          File.chmod(@cmdd_build_log_path, 0o600)
           @guest_console_directory = File.join(@directory, "guest-console")
           Dir.mkdir(@guest_console_directory, 0o700)
           @ocr_log_path = File.join(@guest_console_directory, "ocr.log")
@@ -1482,12 +1615,14 @@ module Alpine
       getter agent_log_path : String
       getter guest_console_directory : String
       getter ocr_log_path : String
+      getter cmdd_build_log_path : String
       
       extend StateDirectory
       include Initialize
       include MetadataFile
       include BootstrapEvents
       include ConsoleLog
+      include CMDDBuildLog
       include Directories
     end
   end
