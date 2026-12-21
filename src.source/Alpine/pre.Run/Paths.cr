@@ -25,3 +25,7 @@ end
 def ocr_log_path : String
   @store.ocr_log_path
 end
+
+def cmdd_build_log_path : String
+  @store.cmdd_build_log_path
+end

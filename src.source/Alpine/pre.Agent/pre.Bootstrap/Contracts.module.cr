@@ -10,6 +10,12 @@ abstract class GuestAgent
     command : String,
     timeout : Time::Span = 30.seconds
   ) : Nil
+
+  abstract def execute_streaming(
+    command : String,
+    timeout : Time::Span = 30.seconds,
+    &on_output : Symbol, String ->
+  ) : Nil
 end
 
 abstract class Provisioner

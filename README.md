@@ -58,6 +58,8 @@ Each invocation creates a private, persistent directory under
   outcomes.
 - `guest-console/ocr.log` — OCR text captured after guest-console commands
   return to the root prompt.
+- `cmdd-build.log` — streamed guest stdout and stderr while preparing
+  the static `cmdd` binary.
 
 The `latest` symlink points to the most recently created run directory.
 Previous run directories are retained for diagnosis; they are not deleted
@@ -66,24 +68,38 @@ is shared across runs, rather than being copied into per-run state.
 
 After root login, the host alpine REPL starts immediately. Guest provisioning
 runs in the background, so DNS, mirror discovery, or package installation
-failures do not prevent entering or using the host REPL.
+failures do not prevent entering or using the host REPL. During cmdd
+preparation, a detached `cmdd-build` window in the `alpine` tmux session follows
+the current run's log without changing the active REPL window. Bootstrap retries
+reuse that window.
 
 ## Guest bootstrap
 
 Bootstrap has two stages, separated by one explicit handoff:
 
 1. **Guest console:** before QEMU Guest Agent is available, the host configures
-   networking and package repositories, optionally mounts the shared 9p APK
-   cache, then installs, enables, and starts QEMU Guest Agent. When the cache is
-   used, the guest verifies that the cache directory is visible before APK
-   installs the agent.
+   networking and package repositories, mounts the shared 9p directory, then
+   installs, enables, and starts QEMU Guest Agent. When an APK cache is
+   configured, the guest verifies that it is visible before installing QGA.
 2. **QEMU Guest Agent:** the host waits for the agent, verifies that commands
-   execute successfully, then uses the agent for all remaining provisioning:
-   installing `font-terminus` and `kbd`, and applying the 24px Terminus font.
+   execute successfully, then installs `font-terminus` and `kbd`, applies the
+   24px Terminus font, and prepares `cmdd`.
 
 The guest console is only the bootstrap transport. Once QEMU Guest Agent is
 available, provisioning no longer simulates keyboard input.
 This boundary keeps the bootstrap easy to reason about: console commands exist only to bring up QGA; every later guest operation uses the same structured command API.
+
+After setting the guest font, provisioning checks the shared artifact cache for
+a static `cmdd` binary matching the pinned source revision and guest
+architecture. On a cache miss, it installs Crystal, Shards, Git, and the
+binutils and static PCRE2, Boehm GC, and YAML libraries, clones that exact revision into guest-local
+temporary storage, runs `shards install`, and builds with
+`crystal build --release --static`. It verifies that the ELF has no interpreter or dynamic library
+references before publishing the binary, SHA-256 checksum,
+and build manifest to the shared directory. Subsequent boots verify the
+cached artifact and copy it into `/usr/local/bin/cmdd` without installing
+the compiler or rebuilding. The configured APK cache is reused for compiler
+packages.
 
 For an ISO whose filename identifies its Alpine release and architecture, the
 cache lives in the QEMU shared directory under:

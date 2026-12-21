@@ -3,7 +3,7 @@ require "../../src/alpine"
 require "../support/bootstrap"
 
 describe Alpine::Agent::Bootstrap::GuestProvisioner do
-  it "installs console tools and applies the 24px font" do
+  it "builds and installs static cmdd after setting the font" do
     SpecSupport.with_state_directory do |directory|
       events = [] of String
       agent = SpecSupport::GuestAgent.new(events)
@@ -11,12 +11,25 @@ describe Alpine::Agent::Bootstrap::GuestProvisioner do
       provisioner = Alpine::Agent::Bootstrap::GuestProvisioner.new(
         agent, run, nil
       )
-
       provisioner.run
-      events.should eq([
-        "qga.execute:apk add font-terminus kbd",
-        "qga.execute:setfont #{Alpine::GuestConsole.font_path(24)}",
-      ])
+      events[0].should contain("modprobe 9pnet_virtio")
+      events[1].should contain("apk add font-terminus kbd")
+      events[2].should contain("setfont")
+      script = events[3]
+      script.should contain(
+        "git clone " + Alpine::CMDD::SOURCE_REPOSITORY
+      )
+      script.should contain(
+        "checkout --detach " + Alpine::CMDD::SOURCE_REVISION
+      )
+      script.should contain("--release --static")
+      script.should contain("binutils")
+      script.should contain("gc-static")
+      script.should contain("pcre2-static")
+      script.should contain("yaml-static")
+      script.should contain("readelf -l bin/cmdd")
+      script.should contain("readelf -d bin/cmdd")
+      script.should contain("/usr/local/bin/cmdd")
     end
   end
 end
