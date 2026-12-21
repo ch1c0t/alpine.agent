@@ -10,6 +10,18 @@ getter vm : QEMU::VM
 getter interaction : QEMU::Interaction
 getter run : Alpine::Run
 
+def bootstrap : Bool
+  @bootstrapper.call
+end
+
+def guest_provisioned? : Bool
+  @bootstrapper.provisioned?
+end
+
+def guest_agent_ready? : Bool
+  @bootstrapper.guest_agent_ready?
+end
+
 extend ISO
 include Initialize
 include Boot
