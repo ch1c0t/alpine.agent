@@ -127,6 +127,10 @@ module Alpine
             command : String,
             timeout : Time::Span = 30.seconds
           ) : Nil
+          abstract def copy_file(
+            source_path : String,
+            guest_path : String
+          ) : Int64
         end
         
         abstract class Provisioner
@@ -351,14 +355,47 @@ module Alpine
       end
     
       class GuestProvisioner < Provisioner
+        module InstallCMDD
+          def install_cmdd(source_path : String?) : Nil
+            source = Alpine::CMDD.source(source_path)
+            suffix = "#{Process.pid}-#{Random.rand(1_i64..Int64::MAX)}"
+            temporary = "/usr/local/bin/.cmdd-#{suffix}"
+            description = "copy host cmdd to #{Alpine::CMDD::GUEST_PATH}"
+            begin
+              @run.bootstrap_step(description) do
+                actual = @guest_agent.copy_file(source, temporary)
+                expected = File.size(source)
+                unless actual == expected
+                  raise "Incomplete cmdd copy: #{actual} of #{expected} bytes"
+                end
+              end
+              command = "chmod 755 #{temporary} && mv -f #{temporary} "
+              execute_guest_step(command + Alpine::CMDD::GUEST_PATH)
+            rescue error
+              cleanup_cmdd(temporary)
+              raise error
+            end
+          end
+          
+          private def cleanup_cmdd(path : String) : Nil
+            @guest_agent.execute("rm -f #{path}")
+          rescue
+            nil
+          end
+        end
+      
         @guest_agent : Alpine::Agent::Bootstrap::GuestAgent
         @run : Alpine::Run
         @package_cache : Alpine::PackageCache?
+        @cmdd_source : String?
+        
+        include InstallCMDD
         
         def initialize(
           @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
           @run : Alpine::Run,
-          @package_cache : Alpine::PackageCache?
+          @package_cache : Alpine::PackageCache?,
+          @cmdd_source : String? = nil
         )
         end
         
@@ -372,6 +409,7 @@ module Alpine
           execute_guest_step(package_command, 180.seconds)
           font_command = "setfont #{Alpine::GuestConsole.font_path(24)}"
           execute_guest_step(font_command)
+          install_cmdd(@cmdd_source)
         end
         
         private def execute_guest_step(
@@ -480,11 +518,20 @@ module Alpine
           end
         end
       
+        module CopyFile
+          def copy_file(source_path : String, guest_path : String) : Int64
+            QEMU::GuestAgent.new(@vm.guest_agent_path).copy_file(
+              source_path, guest_path
+            )
+          end
+        end
+      
         @vm : QEMU::VM
         @interaction : QEMU::Interaction
         
         include Connection
         include CommandExecution
+        include CopyFile
         
         def initialize(@vm : QEMU::VM, @interaction : QEMU::Interaction)
         end
@@ -707,6 +754,18 @@ module Alpine
           Alpine::REPL.new(agent).run
         end
       end
+    end
+  end
+
+  class CMDD
+    GUEST_PATH = "/usr/local/bin/cmdd"
+    
+    def self.source(path : String? = nil) : String
+      source = path || ENV["CMDD_BINARY"]? ||
+        Process.find_executable("cmdd") ||
+        raise "cmdd binary not found; put it on PATH or set CMDD_BINARY"
+      raise "cmdd binary is not a file: #{source}" unless File.file?(source)
+      File.expand_path(source)
     end
   end
 
