@@ -6,7 +6,7 @@ private def bootstrap_in_background : Nil
       Log.error do
         message = "Automatic guest bootstrap failed; host REPL remains "
         message += "available. Run bootstrap to retry: "
-        message += error.message
+        message += error.message || error.to_s
         message
       end
     end
