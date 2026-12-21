@@ -19,15 +19,16 @@ def build_cmdd_command : String
     "printf '%s\\n' \"$linkage\"",
     "printf '%s\\n' \"$linkage\" | grep -q 'statically linked'",
     "mkdir -p \"$(dirname \"$cache\")\"",
-    "artifact_tmp=\"$cache.tmp.$$\" && cp bin/cmdd \"$artifact_tmp\"",
-    "chmod 755 \"$artifact_tmp\"",
-    "mv -f \"$artifact_tmp\" \"$cache\"",
-    "checksum_tmp=\"$checksum.tmp.$$\" && sha256sum " +
-      "\"$cache\" > \"$checksum_tmp\"",
+    "artifact_tmp=\"$(mktemp \"$cache.tmp.XXXXXX\")\" && " +
+      "cp bin/cmdd \"$artifact_tmp\"",
+    "chmod 755 \"$artifact_tmp\" && mv -f \"$artifact_tmp\" \"$cache\"",
+    "checksum_tmp=\"$(mktemp \"$checksum.tmp.XXXXXX\")\" && " +
+      "sha256sum \"$cache\" > \"$checksum_tmp\"",
     "mv -f \"$checksum_tmp\" \"$checksum\"",
-    "manifest_tmp=\"$manifest.tmp.$$\"",
+    "manifest_tmp=\"$(mktemp \"$manifest.tmp.XXXXXX\")\"",
     "printf 'source: %s\\narchitecture: %s\\n' " +
-      "'ad4b7233c0f52abfed0d37cfc1f3cf8bed5e1adf' \"$(uname -m)\" > \"$manifest_tmp\"",
+      "'#{Alpine::CMDD::SOURCE_REVISION}' \"$(uname -m)\" " +
+      "> \"$manifest_tmp\"",
     "printf 'crystal: %s\\nlinkage: static\\n' " +
       "\"$(crystal --version | head -n 1)\" >> \"$manifest_tmp\"",
     "mv -f \"$manifest_tmp\" \"$manifest\" && rm -rf \"$work\"",
