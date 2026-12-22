@@ -21,6 +21,10 @@ YAML command file:
     - curl -I https://example.com
 
 REPL:
+  iso validate CONFIG.yml
+    Validate a YAML-driven Alpine ISO build configuration.
+  iso build CONFIG.yml
+    Start a build in the detached iso-build tmux window.
   ALPINE_AGENT_REPL_FOCUS=true|false (default: true)
     true  Switch the current Tmux client to the REPL.
     false Keep the client in the boot pane; switch with:
