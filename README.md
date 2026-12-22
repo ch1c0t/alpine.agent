@@ -163,6 +163,19 @@ still installed on each boot, while its package archive and dependencies can be
 reused. Persistence of the guest's installed state through Alpine LBU or a
 custom ISO is not configured yet.
 
+The REPL also exposes the YAML-driven ISO builder when
+\`alpine.vm.image\` is installed and available on PATH:
+
+- \`iso validate CONFIG.yml\` — validate an ISO build configuration without
+  starting a build.
+- \`iso build CONFIG.yml\` — start the build in a detached \`iso-build\` tmux
+  window. The window streams the builder's log and leaves the REPL responsive.
+
+The ISO configuration and build implementation belong to
+[ch1c0t/alpine.vm.image](https://github.com/ch1c0t/alpine.vm.image).
+See its \`examples/alpine-virt-qga.yml\` for an Alpine 3.25 Virt ISO with
+QEMU Guest Agent installed and enabled at boot.
+
 The REPL provides:
 
 - ocr — recognize text in the latest captured guest display frame.
