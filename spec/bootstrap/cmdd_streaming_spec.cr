@@ -2,16 +2,16 @@ require "spec"
 require "../../src/alpine"
 require "../support/bootstrap"
 
-describe Alpine::Agent::Bootstrap::GuestProvisioner do
+describe Alpine::Agent::CMDDProvisioner do
   it "writes complete lines with one stream prefix" do
     SpecSupport.with_state_directory do |directory|
       events = [] of String
       run = Alpine::Run.new(directory)
       agent = SpecSupport::GuestAgent.new(events)
-      provisioner = Alpine::Agent::Bootstrap::GuestProvisioner.new(
-        agent, run, nil
+      provisioner = Alpine::Agent::CMDDProvisioner.new(
+        agent, run, nil, directory
       )
-      provisioner.run
+      provisioner.install
       output = File.read(run.cmdd_build_log_path)
       expected = "[stdout] cmdd build output\n"
       expected += "[stderr] cmdd build diagnostics\n"
