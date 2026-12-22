@@ -4,9 +4,9 @@
 @shared_path : String
 @installed = false
 
-include Bootstrap::GuestProvisioner::CMDDPreparation
-include Bootstrap::GuestProvisioner::CMDDCommand
-include Bootstrap::GuestProvisioner::CMDDBuildCommand
+include CMDDPreparation
+include CMDDCommand
+include CMDDBuildCommand
 include Execute
 
 def initialize(
