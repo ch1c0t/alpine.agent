@@ -1,11 +1,14 @@
 private def bootstrap_in_background : Nil
   spawn do
     begin
-      if @agent.bootstrap && @install_cmdd
-        @agent.install_cmdd
-        if commands_file = @commands_file
-          @agent.run_cmdd(commands_file)
+      if @install_cmdd
+        if @agent.bootstrap_cmdd
+          if commands_file = @commands_file
+            @agent.run_cmdd(commands_file)
+          end
         end
+      else
+        @agent.bootstrap
       end
     rescue error
       Log.error do
