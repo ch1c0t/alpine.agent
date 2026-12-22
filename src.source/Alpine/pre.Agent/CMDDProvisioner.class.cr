@@ -18,6 +18,7 @@ def initialize(
 end
 
 def install : Nil
+  return if @installed
   prepare_cmdd
   @installed = true
 end
