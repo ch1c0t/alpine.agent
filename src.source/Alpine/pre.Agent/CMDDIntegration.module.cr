@@ -1,5 +1,5 @@
 def install_cmdd : Nil
-  raise "Bootstrap must finish before cmdd" unless guest_provisioned?
+  raise "Bootstrap required before cmdd" unless guest_provisioned?
   @cmdd_provisioner.install
 end
 
