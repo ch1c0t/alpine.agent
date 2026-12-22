@@ -9,10 +9,13 @@ private def build_iso(context, arguments) : Nil
   ], output: Process::Redirect::Close, error: error)
   unless status.success?
     message = error.to_s.strip
-    raise message.empty? ? "Could not create tmux window '#{window}'" : message
+    raise message unless message.empty?
+    raise "Could not create tmux window '#{window}'"
   end
   context.puts("ISO build started in tmux window '#{window}'.")
-  context.puts("Follow its output with: tmux select-window -t alpine:#{window}")
+  context.puts(
+    "Follow its output with: tmux select-window -t alpine:#{window}"
+  )
 end
 
 private def validate_iso_command(path : String) : Nil
