@@ -26,6 +26,7 @@ module SpecSupport
       &on_output : Symbol, String ->
     ) : Nil
       @events << "qga.execute_streaming:#{command}"
+      return if command.starts_with?("cmdd ")
       yield :stdout, "cmdd build "
       yield :stdout, "output\npartial"
       yield :stderr, "cmdd build diag"
