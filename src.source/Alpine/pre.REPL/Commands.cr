@@ -2,6 +2,8 @@ include OCR
 include Bootstrap
 include Font
 include ISO
+include ISOValidation
+include ISOBuild
 
 def initialize(
   @agent : Agent,

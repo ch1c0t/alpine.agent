@@ -1,6 +1,3 @@
-include Validate
-include Build
-
 private def register_iso(repl) : Nil
   repl.on_command("iso") do |context, arguments|
     action = arguments.shift?
