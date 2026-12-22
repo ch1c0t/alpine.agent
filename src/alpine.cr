@@ -357,91 +357,6 @@ module Alpine
       end
     
       class GuestProvisioner < Provisioner
-        module CMDDBuildCommand
-          def build_cmdd_command : String
-            packages = if cache = @package_cache
-              cache.apk_add_command([
-                "crystal", "shards", "git", "binutils",
-                "gc-static", "pcre2-static", "yaml-static"
-              ])
-            else
-              "apk add crystal shards git binutils " +
-                "gc-static pcre2-static yaml-static"
-            end
-            [
-              packages,
-              "work=/tmp/cmdd-#{Alpine::CMDD::SOURCE_REVISION} && rm -rf \"$work\"",
-              "git clone #{Alpine::CMDD::SOURCE_REPOSITORY} \"$work\"",
-              "git -C \"$work\" checkout --detach " +
-                Alpine::CMDD::SOURCE_REVISION,
-              "cd \"$work\" && mkdir -p bin && shards install && " +
-                "crystal build src/bin/cmdd.cr --release --static " +
-                "--no-debug -o bin/cmdd",
-              "readelf -l bin/cmdd > /tmp/cmdd.phdr && " +
-                "readelf -d bin/cmdd > /tmp/cmdd.dynamic",
-              "! grep -q INTERP /tmp/cmdd.phdr",
-              "! grep -q NEEDED /tmp/cmdd.dynamic",
-              "mkdir -p \"$(dirname \"$cache\")\" && " +
-                "install -m 755 bin/cmdd \"$cache\"",
-              "sha256sum \"$cache\" > \"$checksum\"",
-              "manifest_tmp=\"$(mktemp \"$manifest.tmp.XXXXXX\")\"",
-              "printf 'source: %s\\narchitecture: %s\\nlinkage: static\\n' " +
-                "'#{Alpine::CMDD::SOURCE_REVISION}' \"$(uname -m)\" " +
-                "> \"$manifest_tmp\"",
-              "mv -f \"$manifest_tmp\" \"$manifest\" && rm -rf \"$work\"",
-            ].join(" && ")
-          end
-        end
-      
-        module CMDDCommand
-          def cmdd_command : String
-            [
-              "set -eu",
-              "printf '%s\\n' 'Checking static cmdd cache'",
-              "cache=\"#{Alpine::CMDD::CACHE_ROOT}/" +
-                "#{Alpine::CMDD::SOURCE_REVISION}/$(uname -m)/cmdd\"",
-              "manifest=\"$cache.manifest\"",
-              "checksum=\"$cache.sha256\"",
-              "temporary=\"/usr/local/bin/.cmdd.$$\"",
-              "if [ ! -x \"$cache\" ] || [ ! -f \"$manifest\" ] || " +
-                "[ ! -f \"$checksum\" ] || ! grep -qx " +
-                "'source: #{Alpine::CMDD::SOURCE_REVISION}' \"$manifest\" || " +
-                "! grep -qx \"architecture: $(uname -m)\" \"$manifest\" || " +
-                "! grep -qx 'linkage: static' \"$manifest\" || " +
-                "! (cd \"$(dirname \"$cache\")\" && " +
-                "sha256sum -c \"$(basename \"$checksum\")\"); then",
-              "printf '%s\\n' 'Cache miss; building static cmdd'",
-              build_cmdd_command,
-              "else",
-              "printf '%s\\n' 'Using cached static cmdd binary'",
-              "fi",
-              "cp \"$cache\" \"$temporary\"",
-              "chmod 755 \"$temporary\"",
-              "mv -f \"$temporary\" #{Alpine::CMDD::GUEST_PATH}",
-              "printf '%s\\n' 'Installed static cmdd binary'",
-            ].join("\n")
-          end
-        end
-      
-        module CMDDPreparation
-          def prepare_cmdd : Nil
-            @run.bootstrap_step("prepare static cmdd") do
-              Alpine::CMDDBuildWindow.new(@run.cmdd_build_log_path).start
-              begin
-                @guest_agent.execute_streaming(
-                  cmdd_command, 1800.seconds
-                ) do |stream, chunk|
-                  @run.record_cmdd_build_output(stream, chunk)
-                end
-              rescue error
-                raise "#{error.message}. Build log: #{@run.cmdd_build_log_path}"
-              ensure
-                @run.finish_cmdd_build_output
-              end
-            end
-          end
-        end
-      
         module EnsureSharedMount
           def ensure_shared_mount : Nil
             mount_command = [
@@ -461,9 +376,6 @@ module Alpine
         @package_cache : Alpine::PackageCache?
         
         include EnsureSharedMount
-        include CMDDPreparation
-        include CMDDCommand
-        include CMDDBuildCommand
         
         def initialize(
           @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
@@ -483,7 +395,6 @@ module Alpine
           execute_guest_step(package_command, 180.seconds)
           font_command = "setfont #{Alpine::GuestConsole.font_path(24)}"
           execute_guest_step(font_command)
-          prepare_cmdd
         end
         
         private def execute_guest_step(
@@ -623,6 +534,166 @@ module Alpine
       end
     end
   
+    module CMDDIntegration
+      def bootstrap_cmdd : Bool
+        return false unless guest_provisioned? || bootstrap
+        install_cmdd
+        true
+      end
+      
+      def install_cmdd : Nil
+        raise "Bootstrap required before cmdd" unless guest_provisioned?
+        @cmdd_provisioner.install
+      end
+      
+      def run_cmdd(commands_file : String) : Nil
+        @cmdd_provisioner.run(commands_file)
+      end
+    end
+  
+    class CMDDProvisioner
+      module CMDDBuildCommand
+        def build_cmdd_command : String
+          packages = if cache = @package_cache
+            cache.apk_add_command([
+              "crystal", "shards", "git", "binutils",
+              "gc-static", "pcre2-static", "yaml-static"
+            ])
+          else
+            "apk add crystal shards git binutils " +
+              "gc-static pcre2-static yaml-static"
+          end
+          [
+            packages,
+            "work=/tmp/cmdd-#{Alpine::CMDD::SOURCE_REVISION} && rm -rf \"$work\"",
+            "git clone #{Alpine::CMDD::SOURCE_REPOSITORY} \"$work\"",
+            "git -C \"$work\" checkout --detach " +
+              Alpine::CMDD::SOURCE_REVISION,
+            "cd \"$work\" && mkdir -p bin && shards install && " +
+              "crystal build src/bin/cmdd.cr --release --static " +
+              "--no-debug -o bin/cmdd",
+            "readelf -l bin/cmdd > /tmp/cmdd.phdr && " +
+              "readelf -d bin/cmdd > /tmp/cmdd.dynamic",
+            "! grep -q INTERP /tmp/cmdd.phdr",
+            "! grep -q NEEDED /tmp/cmdd.dynamic",
+            "mkdir -p \"$(dirname \"$cache\")\" && " +
+              "install -m 755 bin/cmdd \"$cache\"",
+            "sha256sum \"$cache\" > \"$checksum\"",
+            "manifest_tmp=\"$(mktemp \"$manifest.tmp.XXXXXX\")\"",
+            "printf 'source: %s\\narchitecture: %s\\nlinkage: static\\n' " +
+              "'#{Alpine::CMDD::SOURCE_REVISION}' \"$(uname -m)\" " +
+              "> \"$manifest_tmp\"",
+            "mv -f \"$manifest_tmp\" \"$manifest\" && rm -rf \"$work\"",
+          ].join(" && ")
+        end
+      end
+    
+      module CMDDCommand
+        def cmdd_command : String
+          [
+            "set -eu",
+            "printf '%s\\n' 'Checking static cmdd cache'",
+            "cache=\"#{Alpine::CMDD::CACHE_ROOT}/" +
+              "#{Alpine::CMDD::SOURCE_REVISION}/$(uname -m)/cmdd\"",
+            "manifest=\"$cache.manifest\"",
+            "checksum=\"$cache.sha256\"",
+            "temporary=\"/usr/local/bin/.cmdd.$$\"",
+            "if [ ! -x \"$cache\" ] || [ ! -f \"$manifest\" ] || " +
+              "[ ! -f \"$checksum\" ] || ! grep -qx " +
+              "'source: #{Alpine::CMDD::SOURCE_REVISION}' \"$manifest\" || " +
+              "! grep -qx \"architecture: $(uname -m)\" \"$manifest\" || " +
+              "! grep -qx 'linkage: static' \"$manifest\" || " +
+              "! (cd \"$(dirname \"$cache\")\" && " +
+              "sha256sum -c \"$(basename \"$checksum\")\"); then",
+            "printf '%s\\n' 'Cache miss; building static cmdd'",
+            build_cmdd_command,
+            "else",
+            "printf '%s\\n' 'Using cached static cmdd binary'",
+            "fi",
+            "cp \"$cache\" \"$temporary\"",
+            "chmod 755 \"$temporary\"",
+            "mv -f \"$temporary\" #{Alpine::CMDD::GUEST_PATH}",
+            "printf '%s\\n' 'Installed static cmdd binary'",
+          ].join("\n")
+        end
+      end
+    
+      module CMDDPreparation
+        def prepare_cmdd : Nil
+          @run.bootstrap_step("prepare static cmdd") do
+            Alpine::CMDDBuildWindow.new(@run.cmdd_build_log_path).start
+            begin
+              @guest_agent.execute_streaming(
+                cmdd_command, 1800.seconds
+              ) do |stream, chunk|
+                @run.record_cmdd_build_output(stream, chunk)
+              end
+            rescue error
+              raise "#{error.message}. Build log: #{@run.cmdd_build_log_path}"
+            ensure
+              @run.finish_cmdd_build_output
+            end
+          end
+        end
+      end
+    
+      module Execute
+        def execute_commands(commands_file : String) : Nil
+          source = File.expand_path(commands_file)
+          unless File.file?(source)
+            raise "Command YAML file does not exist: #{source}"
+          end
+        
+          relative = File.join("alpine", "cmdd", @run.id)
+          directory = File.join(@shared_path, relative)
+          Dir.mkdir_p(directory)
+          File.copy(source, File.join(directory, "commands.yml"))
+          guest_path = File.join("/mnt/shared", relative, "commands.yml")
+        
+          command = "cmdd #{guest_path}"
+          @run.bootstrap_step("run cmdd command list") do
+            @guest_agent.execute_streaming(
+              command, 1800.seconds
+            ) do |stream, chunk|
+              io = stream == :stderr ? STDERR : STDOUT
+              io.print(chunk)
+              io.flush
+            end
+          end
+        end
+      end
+    
+      @guest_agent : Alpine::Agent::Bootstrap::GuestAgent
+      @run : Alpine::Run
+      @package_cache : Alpine::PackageCache?
+      @shared_path : String
+      @installed = false
+      
+      include CMDDPreparation
+      include CMDDCommand
+      include CMDDBuildCommand
+      include Execute
+      
+      def initialize(
+        @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
+        @run : Alpine::Run,
+        @package_cache : Alpine::PackageCache?,
+        @shared_path : String
+      )
+      end
+      
+      def install : Nil
+        return if @installed
+        prepare_cmdd
+        @installed = true
+      end
+      
+      def run(commands_file : String) : Nil
+        raise "cmdd is not installed" unless @installed
+        execute_commands(commands_file)
+      end
+    end
+  
     module ISO
       def default_iso_path(home : String = ENV.fetch("HOME")) : String
         File.expand_path(
@@ -731,6 +802,10 @@ module Alpine
         @bootstrapper = Bootstrap.new(
           @vm, @interaction, @run, @package_cache
         )
+        @cmdd_provisioner = CMDDProvisioner.new(
+          Bootstrap::QMPGuestAgent.new(@vm, @interaction),
+          @run, @package_cache, @vm.shared_path
+        )
         @terminated = false
       end
     end
@@ -764,6 +839,7 @@ module Alpine
     @interaction : QEMU::Interaction
     @package_cache : Alpine::PackageCache?
     @bootstrapper : Bootstrap
+    @cmdd_provisioner : CMDDProvisioner
     
     getter vm : QEMU::VM
     getter interaction : QEMU::Interaction
@@ -784,6 +860,7 @@ module Alpine
     extend ISO
     include Initialize
     include Boot
+    include CMDDIntegration
     include Terminate
   end
 
@@ -795,8 +872,11 @@ module Alpine
       case command
       when "boot"
         Act::Boot.new(args).run
+      when "cmdd"
+        Act::CMDD.new(args).run
       else
-        STDERR.puts "Usage: alpine.agent boot | --help | --version"
+        STDERR.puts "Usage: alpine.agent boot | cmdd [PATH_TO_YAML_FILE]"
+        STDERR.puts "       alpine.agent --help | --version"
         exit 1
       end
     end
@@ -837,6 +917,26 @@ module Alpine
         protected def perform(agent : Alpine::Agent) : Nil
           Log.info { "Alpine agent is running. Starting REPL." }
           Alpine::REPL.new(agent).run
+        end
+      end
+    
+      class CMDD < Act
+        def validate_arguments
+          if @arguments.size > 1
+            STDERR.puts "Usage: alpine.agent cmdd [PATH_TO_YAML_FILE]"
+            exit 1
+          end
+          if path = @arguments.first?
+            unless File.file?(path)
+              STDERR.puts "YAML file not found: #{path}"
+              exit 1
+            end
+          end
+        end
+        
+        protected def perform(agent : Alpine::Agent) : Nil
+          Log.info { "Alpine agent is running. Starting cmdd REPL." }
+          Alpine::REPL.new(agent, true, @arguments.first?).run
         end
       end
     end
@@ -1071,7 +1171,16 @@ module Alpine
         private def register_bootstrap(repl) : Nil
           repl.on_command("bootstrap") do |context, arguments|
             raise ArgumentError.new("Usage: bootstrap") unless arguments.empty?
-            if @agent.guest_provisioned?
+            if @install_cmdd
+              if @agent.bootstrap_cmdd
+                if commands_file = @commands_file
+                  @agent.run_cmdd(commands_file)
+                end
+                context.puts("Guest and cmdd are ready.")
+              else
+                context.puts("Guest provisioning is already running.")
+              end
+            elsif @agent.guest_provisioned?
               context.puts("Guest is already provisioned.")
             elsif @agent.bootstrap
               context.puts("Guest provisioning completed.")
@@ -1130,7 +1239,11 @@ module Alpine
       include Bootstrap
       include Font
       
-      def initialize(@agent : Agent)
+      def initialize(
+        @agent : Agent,
+        @install_cmdd : Bool = false,
+        @commands_file : String? = nil
+      )
         @definition = TmuxREPL.define("alpine") do |repl|
           register_commands(repl)
         end
@@ -1164,11 +1277,22 @@ module Alpine
         private def bootstrap_in_background : Nil
           spawn do
             begin
-              @agent.bootstrap
+              if @install_cmdd
+                if @agent.bootstrap_cmdd
+                  if commands_file = @commands_file
+                    @agent.run_cmdd(commands_file)
+                  end
+                end
+              else
+                @agent.bootstrap
+              end
             rescue error
               Log.error do
-                message = "Automatic guest bootstrap failed; host REPL remains "
-                message += "available. Run bootstrap to retry: "
+                message = if @install_cmdd
+                  "Automatic cmdd setup failed; host REPL remains available: "
+                else
+                  "Automatic guest bootstrap failed; host REPL remains "
+                end
                 message += error.message || error.to_s
                 message
               end
