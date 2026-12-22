@@ -21,5 +21,9 @@ def initialize
   @bootstrapper = Bootstrap.new(
     @vm, @interaction, @run, @package_cache
   )
+  @cmdd_provisioner = CMDDProvisioner.new(
+    Bootstrap::QMPGuestAgent.new(@vm, @interaction),
+    @run, @package_cache, @vm.shared_path
+  )
   @terminated = false
 end

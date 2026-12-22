@@ -2,13 +2,23 @@ alpine.agent boots an Alpine ISO or an installed virtual disk.
 
 Usage:
   alpine.agent boot
+  alpine.agent cmdd [PATH_TO_YAML_FILE]
   alpine.agent --help
   alpine.agent --version
 
+boot performs the basic guest bootstrap and starts the host Tmux REPL.
+cmdd performs the same bootstrap, installs cmdd, and starts the REPL.
+When a YAML file is provided, its command list runs in the guest.
+
 If an Alpine ISO exists in ~/Downloads/ISOs, boot it first.
 Otherwise, attach regular files from ./disks/ and boot from disk.
-After console setup, a Tmux REPL starts with an ocr command.
 The agent runs until the REPL session closes or Ctrl-C is pressed.
+
+YAML command file:
+  A non-empty YAML sequence of shell-command strings, for example:
+    - apk update
+    - apk add curl
+    - curl -I https://example.com
 
 REPL:
   ALPINE_AGENT_REPL_FOCUS=true|false (default: true)

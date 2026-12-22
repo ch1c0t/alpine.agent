@@ -20,12 +20,11 @@ module SpecSupport
     def execute(command : String, timeout : Time::Span = 30.seconds) : Nil
       @events << "qga.execute:#{command}"
     end
-    def execute_streaming(
-      command : String,
+    def execute_streaming(command : String,
       timeout : Time::Span = 30.seconds,
-      &on_output : Symbol, String ->
-    ) : Nil
+      &on_output : Symbol, String ->) : Nil
       @events << "qga.execute_streaming:#{command}"
+      return if command.starts_with?("cmdd ")
       yield :stdout, "cmdd build "
       yield :stdout, "output\npartial"
       yield :stderr, "cmdd build diag"

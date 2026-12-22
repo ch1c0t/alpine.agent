@@ -5,6 +5,7 @@ DEFAULT_ISO_FILENAME = "alpine-virt-3.25.1-x86_64.iso"
 @interaction : QEMU::Interaction
 @package_cache : Alpine::PackageCache?
 @bootstrapper : Bootstrap
+@cmdd_provisioner : CMDDProvisioner
 
 getter vm : QEMU::VM
 getter interaction : QEMU::Interaction
@@ -25,4 +26,5 @@ end
 extend ISO
 include Initialize
 include Boot
+include CMDDIntegration
 include Terminate

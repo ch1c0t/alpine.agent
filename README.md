@@ -28,6 +28,9 @@ bundle exec rake
 
 ~~~sh
 ./bin/alpine.agent boot
+
+# Install cmdd after bootstrap, optionally running a YAML command list.
+./bin/alpine.agent cmdd [PATH_TO_YAML_FILE]
 ~~~
 
 By default, the agent checks
@@ -59,19 +62,20 @@ Each invocation creates a private, persistent directory under
 - `guest-console/ocr.log` — OCR text captured after guest-console commands
   return to the root prompt.
 - `cmdd-build.log` — streamed guest stdout and stderr while preparing
-  the static `cmdd` binary.
+  the static `cmdd` binary in `cmdd` mode.
 
 The `latest` symlink points to the most recently created run directory.
 Previous run directories are retained for diagnosis; they are not deleted
 automatically. The APK package cache remains in the QEMU shared directory and
 is shared across runs, rather than being copied into per-run state.
 
-After root login, the host alpine REPL starts immediately. Guest provisioning
-runs in the background, so DNS, mirror discovery, or package installation
-failures do not prevent entering or using the host REPL. During cmdd
-preparation, a detached `cmdd-build` window in the `alpine` tmux session follows
-the current run's log without changing the active REPL window. Bootstrap retries
-reuse that window.
+After root login, the host alpine REPL starts immediately. Basic guest
+provisioning runs in the background, so DNS, mirror discovery, or package
+installation failures do not prevent entering or using the host REPL. The
+`cmdd` command continues with static `cmdd` installation after basic
+provisioning. During that step, a detached `cmdd-build` window in the
+`alpine` tmux session follows the current run's log without changing the
+active REPL window. Retries reuse that window.
 
 ## Guest bootstrap
 
@@ -82,24 +86,39 @@ Bootstrap has two stages, separated by one explicit handoff:
    installs, enables, and starts QEMU Guest Agent. When an APK cache is
    configured, the guest verifies that it is visible before installing QGA.
 2. **QEMU Guest Agent:** the host waits for the agent, verifies that commands
-   execute successfully, then installs `font-terminus` and `kbd`, applies the
-   24px Terminus font, and prepares `cmdd`.
+   execute successfully, then installs `font-terminus` and `kbd`, and applies
+   the 24px Terminus font.
 
 The guest console is only the bootstrap transport. Once QEMU Guest Agent is
 available, provisioning no longer simulates keyboard input.
 This boundary keeps the bootstrap easy to reason about: console commands exist only to bring up QGA; every later guest operation uses the same structured command API.
 
-After setting the guest font, provisioning checks the shared artifact cache for
-a static `cmdd` binary matching the pinned source revision and guest
-architecture. On a cache miss, it installs Crystal, Shards, Git, and the
-binutils and static PCRE2, Boehm GC, and YAML libraries, clones that exact revision into guest-local
-temporary storage, runs `shards install`, and builds with
-`crystal build --release --static`. It verifies that the ELF has no interpreter or dynamic library
-references before publishing the binary, SHA-256 checksum,
-and build manifest to the shared directory. Subsequent boots verify the
-cached artifact and copy it into `/usr/local/bin/cmdd` without installing
-the compiler or rebuilding. The configured APK cache is reused for compiler
-packages.
+## Install and run cmdd
+
+`alpine.agent boot` performs only the basic bootstrap described above. Use
+`alpine.agent cmdd` to perform that same boot and bootstrap, then install the
+static `cmdd` binary. The binary is built only when the shared artifact cache
+does not contain a valid build for the pinned source revision and guest
+architecture. A cache hit reuses the binary without installing the compiler.
+The APK cache is reused for compiler packages.
+
+Pass a YAML file to execute its command list after installation:
+
+~~~sh
+./bin/alpine.agent cmdd ./commands.yml
+~~~
+
+The file must contain a non-empty YAML sequence of shell-command strings:
+
+~~~yaml
+- apk update
+- apk add curl
+- curl -I https://example.com
+~~~
+
+The host copies the file into the VM's shared 9p directory and runs
+`cmdd` against that guest-side copy. Commands run sequentially in the guest.
+The host REPL remains available while provisioning and command execution run.
 
 For an ISO whose filename identifies its Alpine release and architecture, the
 cache lives in the QEMU shared directory under:

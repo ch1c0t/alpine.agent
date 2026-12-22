@@ -5,8 +5,11 @@ def self.run(arguments : Array(String) = ARGV.dup) : Nil
   case command
   when "boot"
     Act::Boot.new(args).run
+  when "cmdd"
+    Act::CMDD.new(args).run
   else
-    STDERR.puts "Usage: alpine.agent boot | --help | --version"
+    STDERR.puts "Usage: alpine.agent boot | cmdd [PATH_TO_YAML_FILE]"
+    STDERR.puts "       alpine.agent --help | --version"
     exit 1
   end
 end
