@@ -2,7 +2,11 @@ include OCR
 include Bootstrap
 include Font
 
-def initialize(@agent : Agent)
+def initialize(
+  @agent : Agent,
+  @install_cmdd : Bool = false,
+  @commands_file : String? = nil
+)
   @definition = TmuxREPL.define("alpine") do |repl|
     register_commands(repl)
   end
