@@ -3,9 +3,6 @@
 @package_cache : Alpine::PackageCache?
 
 include EnsureSharedMount
-include CMDDPreparation
-include CMDDCommand
-include CMDDBuildCommand
 
 def initialize(
   @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
@@ -25,7 +22,6 @@ def run : Nil
   execute_guest_step(package_command, 180.seconds)
   font_command = "setfont #{Alpine::GuestConsole.font_path(24)}"
   execute_guest_step(font_command)
-  prepare_cmdd
 end
 
 private def execute_guest_step(
