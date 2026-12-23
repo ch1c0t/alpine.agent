@@ -1,0 +1,20 @@
+require "spec"
+require "../../src/alpine"
+require "../support/state_directory"
+
+describe Alpine::ISOBuildWindow do
+  it "opens a detached mkiso log window without selecting it" do
+    SpecSupport.with_state_directory do |directory|
+      capture = File.join(directory, "args")
+      tmux = File.join(directory, "tmux")
+      File.write(tmux, "#!/bin/sh\nprintf '%s\\n' \"$@\" > '#{capture}'\n")
+      File.chmod(tmux, 0o700)
+      path = File.join(directory, "mkiso.log")
+      Alpine::ISOBuildWindow.new(path, tmux, "mkiso-build").start
+      args = File.read(capture)
+      args.should contain("new-window\n-d\n-t\n=alpine")
+      args.should contain("mkiso-build")
+      args.should contain("tail -f -n +1")
+    end
+  end
+end

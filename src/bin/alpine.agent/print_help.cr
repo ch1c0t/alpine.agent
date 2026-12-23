@@ -4,12 +4,18 @@ alpine.agent boots an Alpine ISO or an installed virtual disk.
 Usage:
   alpine.agent boot
   alpine.agent cmdd [PATH_TO_YAML_FILE]
+  alpine.agent mkiso [CONFIG.yml|OUTPUT.iso]
   alpine.agent --help
   alpine.agent --version
 
 boot performs the basic guest bootstrap and starts the host Tmux REPL.
 cmdd performs the same bootstrap, installs cmdd, and starts the REPL.
-When a YAML file is provided, its command list runs in the guest.
+mkiso builds an ISO in the guest and copies it to the host.
+With no path, mkiso uses the default QEMU Guest Agent configuration.
+A YAML path selects a host config; any other path selects the output.
+
+mkiso keeps the current host REPL focus. Detailed output is streamed
+to the detached mkiso-build window in the alpine tmux session.
 
 If an Alpine ISO exists in ~/Downloads/ISOs, boot it first.
 Otherwise, attach regular files from ./disks/ and boot from disk.

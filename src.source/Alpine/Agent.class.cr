@@ -9,7 +9,6 @@ DEFAULT_ISO_FILENAME = "alpine-virt-3.25.1-x86_64.iso"
 @iso_provisioner : ISOProvisioner
 @iso_build_mutex : Mutex
 @iso_build_running = false
-
 getter vm : QEMU::VM
 getter interaction : QEMU::Interaction
 getter run : Alpine::Run
