@@ -18,7 +18,8 @@ def initialize(
   @shared_path : String
 )
   Dir.mkdir_p(@shared_path)
-  Dir.mkdir_p(
-    File.join(@shared_path, "alpine", "bin", "alpine.iso", SOURCE_REVISION)
+  directory = File.join(
+    @shared_path, "alpine", "bin", "alpine.iso", SOURCE_REVISION
   )
+  Dir.mkdir_p(directory)
 end
