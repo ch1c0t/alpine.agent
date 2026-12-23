@@ -6,8 +6,9 @@ def validate_arguments
     exit 1
   end
   if path = @arguments.first?
-    if config_argument?(path) && !File.file?(path)
-      STDERR.puts "YAML config not found: #{path}"
+    expanded = expand_argument_path(path)
+    if config_argument?(expanded) && !File.file?(expanded)
+      STDERR.puts "YAML config not found: #{expanded}"
       exit 1
     end
   end
