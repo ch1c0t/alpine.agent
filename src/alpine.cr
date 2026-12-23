@@ -359,20 +359,6 @@ module Alpine
       end
     
       class GuestProvisioner < Provisioner
-        module EnsureSharedMount
-          def ensure_shared_mount : Nil
-            mount_command = [
-              "modprobe 9pnet_virtio",
-              "mkdir -p /mnt/shared",
-              "if ! grep -q ' /mnt/shared ' /proc/mounts; then " +
-                "mount -t 9p -o trans=virtio shared0 /mnt/shared; fi",
-            ].join(" && ")
-            @run.bootstrap_step("ensure shared 9p mount") do
-              @guest_agent.execute(mount_command)
-            end
-          end
-        end
-      
         module ConsoleFont
           def ensure_console_font : Nil
             @run.bootstrap_step("ensure 24px Terminus console font") do
@@ -398,6 +384,20 @@ module Alpine
               "apk add font-terminus kbd"
             end
             "if #{installed}; then :; else apk update && #{packages}; fi"
+          end
+        end
+      
+        module EnsureSharedMount
+          def ensure_shared_mount : Nil
+            mount_command = [
+              "modprobe 9pnet_virtio",
+              "mkdir -p /mnt/shared",
+              "if ! grep -q ' /mnt/shared ' /proc/mounts; then " +
+                "mount -t 9p -o trans=virtio shared0 /mnt/shared; fi",
+            ].join(" && ")
+            @run.bootstrap_step("ensure shared 9p mount") do
+              @guest_agent.execute(mount_command)
+            end
           end
         end
       
