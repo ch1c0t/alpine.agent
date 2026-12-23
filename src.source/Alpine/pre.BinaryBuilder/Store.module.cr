@@ -1,5 +1,6 @@
 private def store_commands : Array(String)
   [
+    "  echo 'Storing cached binary'",
     "  mkdir -p \"$cache_dir\"",
     "  cache_tmp=\"$cache.tmp.$$\"",
     "  install -m 755 'bin/#{@binary.name}' \"$cache_tmp\"",
@@ -22,5 +23,6 @@ private def manifest_command : String
     "  printf 'linkage: static\\ndefinition: %s\\ncompiler: %s\\n' " +
       "'#{@binary.fingerprint}' \"$compiler_version\" >> " +
       "\"$manifest_tmp\"",
+    "  echo 'Cached binary stored'",
   ].join("\n")
 end
