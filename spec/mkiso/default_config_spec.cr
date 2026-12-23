@@ -11,6 +11,6 @@ describe Alpine::MKISOConfig do
     config.should contain("consolefont")
     config.should contain("virtio_console")
     config.should contain("profile: virt")
-    config.should contain("filename: alpine-virt-qga")
+    config.should_not contain("filename:")
   end
 end

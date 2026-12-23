@@ -1242,16 +1242,27 @@ module Alpine
         module Paths
           private def resolve_paths(agent) : Tuple(String, String)
             path = @arguments.first?
+            config, shared = config_path(agent, path)
+            resolved = File.join(agent.run.directory, "mkiso-resolved.yml")
+            config = Alpine::MKISOConfig.resolve_filename(
+              config, resolved, agent.run.id
+            )
+            settings = Alpine::MKISOConfig.read(config)
+            destination = if shared
+              settings.host_output_path(nil, agent.vm.shared_path)
+            else
+              settings.host_output_path(path)
+            end
+            {config, destination}
+          end
+          
+          private def config_path(agent, path) : Tuple(String, Bool)
             if path && config_argument?(path)
-              config = expand_argument_path(path)
-              settings = Alpine::MKISOConfig.read(config)
-              destination = settings.host_output_path(nil, agent.vm.shared_path)
-              {config, destination}
+              {expand_argument_path(path), true}
             else
               config = File.join(agent.run.directory, "mkiso-default.yml")
               File.write(config, Alpine::MKISOConfig::DEFAULT_CONFIG)
-              settings = Alpine::MKISOConfig.read(config)
-              {config, settings.host_output_path(path)}
+              {config, false}
             end
           end
           
@@ -1268,6 +1279,7 @@ module Alpine
               path.starts_with?("~/")
             File.expand_path(path)
           end
+          
         end
       
         include Paths
@@ -1740,7 +1752,6 @@ module Alpine
       iso:
         tag: v3.25.1
         output_dir: ~/Downloads/ISOs
-        filename: alpine-virt-qga-v3.25.1-x86_64.iso
         profile: virt
         hostname: alpine
         aports_repository: https://gitlab.alpinelinux.org/alpine/aports.git
@@ -1820,6 +1831,52 @@ module Alpine
       end
     end
   
+    module ResolveFilename
+      def resolve_filename(
+        source : String, destination : String,
+        run_id : String, now : Time = Time.utc
+      ) : String
+        document = YAML::Nodes.parse(File.read(source))
+        root = document.nodes.first.as(YAML::Nodes::Mapping)
+        iso = find_mapping(root, "iso")
+        return source if iso && mapping_has_key?(iso, "filename")
+        unless iso
+          iso = YAML::Nodes::Mapping.new
+          root << YAML::Nodes::Scalar.new("iso")
+          root << iso
+        end
+        iso << YAML::Nodes::Scalar.new("filename")
+        iso << YAML::Nodes::Scalar.new(timestamped_filename(run_id, now))
+        File.write(destination, document.to_yaml)
+        destination
+      end
+      
+      private def find_mapping(
+        root : YAML::Nodes::Mapping, name : String
+      ) : YAML::Nodes::Mapping?
+        root.each do |key, value|
+          return value.as(YAML::Nodes::Mapping) if
+            key.as(YAML::Nodes::Scalar).value == name
+        end
+        nil
+      end
+      
+      private def mapping_has_key?(mapping, name : String) : Bool
+        mapping.each do |key, _|
+          return true if key.as(YAML::Nodes::Scalar).value == name
+        end
+        false
+      end
+      
+      private def timestamped_filename(run_id : String, now : Time) : String
+        suffix = run_id.split("-", 2)[1]?
+        raise ArgumentError.new("Invalid run ID: #{run_id}") unless suffix
+        timestamp = now.to_utc.to_s("%Y%m%dT%H%M%SZ")
+        "alpine-#{timestamp}-#{suffix}.iso"
+      end
+      
+    end
+  
     DEFAULT_OUTPUT_DIR = "~/Downloads/ISOs"
     DEFAULT_FILENAME = "alpine-custom.iso"
     DEFAULT_CONFIG = DefaultConfig::TEXT
@@ -1832,6 +1889,7 @@ module Alpine
     include HostPath
     include GuestCopy
     extend Read
+    extend ResolveFilename
     
     def initialize(@output_dir : String, @filename : String)
       validate!
