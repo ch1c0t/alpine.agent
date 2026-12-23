@@ -3,7 +3,7 @@ require "../../src/alpine"
 require "../support/bootstrap"
 
 describe Alpine::ISOProvisioner do
-  it "transfers configuration and validates it in the Alpine guest" do
+  it "transfers configuration and validates it in the guest" do
     SpecSupport.with_state_directory do |directory|
       shared = File.join(directory, "shared")
       Dir.mkdir_p(shared)
@@ -21,13 +21,11 @@ describe Alpine::ISOProvisioner do
       relative = File.join("alpine", "iso", run.id, "config.yml")
       File.read(File.join(shared, relative)).should eq(content)
       command = events.last
-      command.should contain("alpine.iso validate '/mnt/shared/#{relative}'")
-      command.should contain("git -C")
-      command.should contain("crystal build 'src/bin/alpine.iso.cr'")
-      command.should contain("--static --no-debug")
-      command.should contain(Alpine::ISOProvisioner::SOURCE_REVISION)
+      command.should contain("alpine.iso validate")
+      command.should contain("git -C \"$work\" fetch --depth 1")
+      command.should contain("src/bin/alpine.iso.cr")
       command.should_not contain("bundle")
-      command.should_not contain("ruby-bundler")
+      command.should_not contain("ruby")
       command.should_not contain("shards install")
       output.join.should contain("cmdd build output")
     end

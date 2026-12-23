@@ -1,5 +1,5 @@
 private def apk_add_command(packages : Array(String)) : String
-  Alpine::BinaryBuilder.apk_add_command(packages, @package_cache)
+  @binary_builder.apk_add_command(packages)
 end
 
 private def shell_quote(value : String) : String

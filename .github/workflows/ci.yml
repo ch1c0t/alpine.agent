@@ -35,12 +35,15 @@ jobs:
         with:
           crystal: 1.22.0
 
-      - name: Verify static cmdd build for Alpine
+      - name: Verify static guest binaries on Alpine
         run: |
           docker run --rm alpine:3.25 sh -ec '
-            apk add --no-cache crystal shards git binutils gc-static pcre2-static yaml-static ruby-bundler
+            apk add --no-cache crystal shards git binutils \
+              gc-static pcre2-static yaml-static
+
             git clone https://github.com/ch1c0t/cmdd.git /tmp/cmdd
-            git -C /tmp/cmdd checkout --detach ad4b7233c0f52abfed0d37cfc1f3cf8bed5e1adf
+            git -C /tmp/cmdd checkout --detach \
+              ad4b7233c0f52abfed0d37cfc1f3cf8bed5e1adf
             cd /tmp/cmdd
             mkdir -p bin
             shards install
@@ -53,12 +56,10 @@ jobs:
             git init /tmp/alpine.iso
             git -C /tmp/alpine.iso fetch --depth 1 \
               https://github.com/ch1c0t/alpine.iso.git \
-              b544bfc3942b1ab862f79ca54066684f8f80442e
+              5553d9f761b451487f623d803f670cf5e42cee34
             git -C /tmp/alpine.iso checkout --detach FETCH_HEAD
             cd /tmp/alpine.iso
-            bundle install
-            bundle exec bgem
-            mkdir -p bin
+            test -f src/alpine_iso.cr
             crystal build src/bin/alpine.iso.cr --release --static \
               --no-debug -o bin/alpine.iso
             ! readelf -l bin/alpine.iso | grep -q INTERP
