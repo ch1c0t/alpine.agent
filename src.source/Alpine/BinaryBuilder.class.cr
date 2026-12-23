@@ -8,6 +8,8 @@ COMMON_PACKAGES = %w(crystal git binutils gc-static)
 getter binary : Binary
 
 include Cache
+include Compile
+include Store
 include Build
 include Dependencies
 include Install
