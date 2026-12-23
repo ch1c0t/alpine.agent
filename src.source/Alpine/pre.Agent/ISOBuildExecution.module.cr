@@ -1,4 +1,7 @@
-private def perform_iso_build(config_path : String, log_path : String) : Nil
+private def perform_iso_build(
+  config_path : String,
+  log_path : String
+) : Nil
   File.open(log_path, "a") do |log|
     @iso_provisioner.build(config_path) do |stream, chunk|
       log << "[#{stream}] " << chunk

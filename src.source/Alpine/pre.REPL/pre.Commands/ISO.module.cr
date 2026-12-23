@@ -16,6 +16,7 @@ end
 
 private def ensure_iso_guest : Nil
   return if @agent.guest_provisioned?
-  raise "Guest provisioning is already running; retry when it completes" unless
-    @agent.bootstrap
+  message = "Guest provisioning is already running; "
+  message += "retry when it completes"
+  raise message unless @agent.bootstrap
 end
