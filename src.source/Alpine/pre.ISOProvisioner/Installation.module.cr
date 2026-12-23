@@ -1,8 +1,8 @@
 private def install_builder_command : String
   String.build do |io|
-    cache_root = Alpine::Agent::ISOProvisioner::CACHE_ROOT
-    revision = Alpine::Agent::ISOProvisioner::SOURCE_REVISION
-    repository = Alpine::Agent::ISOProvisioner::SOURCE_REPOSITORY
+    cache_root = Alpine::ISOProvisioner::CACHE_ROOT
+    revision = Alpine::ISOProvisioner::SOURCE_REVISION
+    repository = Alpine::ISOProvisioner::SOURCE_REPOSITORY
 
     io << "set -eu\n"
     io << "cache_dir=\"#{cache_root}/#{revision}/$(uname -m)\"\n"

@@ -2,7 +2,7 @@ require "spec"
 require "../../src/alpine"
 require "../support/bootstrap"
 
-describe Alpine::Agent::ISOProvisioner do
+describe Alpine::ISOProvisioner do
   it "transfers configuration and validates it in the Alpine guest" do
     SpecSupport.with_state_directory do |directory|
       shared = File.join(directory, "shared")
@@ -13,7 +13,7 @@ describe Alpine::Agent::ISOProvisioner do
       events = [] of String
       run = Alpine::Run.new(directory)
       guest = SpecSupport::GuestAgent.new(events)
-      provisioner = Alpine::Agent::ISOProvisioner.new(
+      provisioner = Alpine::ISOProvisioner.new(
         guest, run, nil, shared
       )
       output = [] of String
@@ -27,7 +27,7 @@ describe Alpine::Agent::ISOProvisioner do
       events.last.should contain("alpine.iso validate '/mnt/shared/#{relative}'")
       events.last.should contain("crystal build")
       events.last.should contain("--static")
-      events.last.should contain(Alpine::Agent::ISOProvisioner::SOURCE_REVISION)
+      events.last.should contain(Alpine::ISOProvisioner::SOURCE_REVISION)
       output.join.should contain("cmdd build output")
     end
   end
@@ -41,7 +41,7 @@ describe Alpine::Agent::ISOProvisioner do
       events = [] of String
       run = Alpine::Run.new(directory)
       guest = SpecSupport::GuestAgent.new(events)
-      provisioner = Alpine::Agent::ISOProvisioner.new(
+      provisioner = Alpine::ISOProvisioner.new(
         guest, run, nil, shared
       )
 
@@ -59,7 +59,7 @@ describe Alpine::Agent::ISOProvisioner do
       events = [] of String
       run = Alpine::Run.new(directory)
       guest = SpecSupport::GuestAgent.new(events)
-      provisioner = Alpine::Agent::ISOProvisioner.new(
+      provisioner = Alpine::ISOProvisioner.new(
         guest, run, nil, directory
       )
 
