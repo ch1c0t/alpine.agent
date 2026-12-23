@@ -7,6 +7,7 @@ describe Alpine::MKISOConfig do
     SpecSupport.with_state_directory do |directory|
       source = File.join(directory, "source.yml")
       output = File.join(directory, "resolved.yml")
+      Dir.mkdir_p(directory)
       File.write(source, "iso:\n  output_dir: /tmp/ISOs\n")
       local = Time.local(
         2026, 12, 24, 3, 10,
