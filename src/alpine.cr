@@ -359,6 +359,34 @@ module Alpine
       end
     
       class GuestProvisioner < Provisioner
+        module ConsoleFont
+          def ensure_console_font : Nil
+            @run.bootstrap_step("ensure 24px Terminus console font") do
+              @guest_agent.execute(consolefont_command, 180.seconds)
+            end
+          end
+          
+          private def consolefont_command : String
+            command = "if [ -L /etc/runlevels/boot/consolefont ] && "
+            command += "grep -Fqx 'consolefont=\"ter-124n.psf.gz\"' "
+            command += "/etc/conf.d/consolefont; then "
+            command += "echo '24px Terminus font configured at boot'; else "
+            command += package_setup_command
+            command += " && setfont #{Alpine::GuestConsole.font_path(24)}; fi"
+          end
+          
+          private def package_setup_command : String
+            installed = "apk info -e font-terminus >/dev/null && "
+            installed += "apk info -e kbd >/dev/null"
+            packages = if cache = @package_cache
+              cache.apk_add_command(["font-terminus", "kbd"])
+            else
+              "apk add font-terminus kbd"
+            end
+            "if #{installed}; then :; else apk update && #{packages}; fi"
+          end
+        end
+      
         module EnsureSharedMount
           def ensure_shared_mount : Nil
             mount_command = [
@@ -378,6 +406,7 @@ module Alpine
         @package_cache : Alpine::PackageCache?
         
         include EnsureSharedMount
+        include ConsoleFont
         
         def initialize(
           @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
@@ -387,26 +416,9 @@ module Alpine
         end
         
         def run : Nil
-          Log.info { "Bootstrap stage 2/2: install guest tools and set font" }
+          Log.info { "Bootstrap stage 2/2: prepare guest console" }
           ensure_shared_mount
-          package_command = if cache = @package_cache
-            cache.apk_add_command(["font-terminus", "kbd"])
-          else
-            "apk add font-terminus kbd"
-          end
-          ensure_command = "apk info -e font-terminus >/dev/null && "
-          ensure_command += "apk info -e kbd >/dev/null || #{package_command}"
-          execute_guest_step(ensure_command, 180.seconds)
-          height = Alpine::GuestConsole::DEFAULT_FONT_HEIGHT
-          font_command = "setfont #{Alpine::GuestConsole.font_path(height)}"
-          execute_guest_step(font_command)
-        end
-        
-        private def execute_guest_step(
-          command : String,
-          timeout : Time::Span = 30.seconds
-        ) : Nil
-          @run.bootstrap_step(command) { @guest_agent.execute(command, timeout) }
+          ensure_console_font
         end
       end
     
@@ -1423,7 +1435,6 @@ module Alpine
       end
     end
   
-    DEFAULT_FONT_HEIGHT = 24
     FONT_HEIGHTS = [12, 14, 16, 18, 20, 22, 24, 28, 32] of Int32
     
     extend Font
@@ -1602,7 +1613,7 @@ module Alpine
     end
   
     SOURCE_REPOSITORY = "https://github.com/ch1c0t/alpine.iso.git"
-    SOURCE_REVISION = "e9d4c7fa0157124b512737fd11198ba2a6ea8636"
+    SOURCE_REVISION = "c259c9d36d2ec4c84c8d9002d0bf3e07c122e65b"
     
     BINARY = Alpine::Binary.new(
       name: "alpine.iso",
@@ -1719,6 +1730,8 @@ module Alpine
           - font-terminus
           - kbd
         services:
+          boot:
+            - consolefont
           default:
             - qemu-guest-agent
         modules:
