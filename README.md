@@ -165,6 +165,33 @@ still installed on each boot, while its package archive and dependencies can
 be reused. Persistence of the guest's installed state through Alpine LBU or a
 custom ISO is not configured yet.
 
+## Build an ISO and copy it to the host
+
+Run the synchronous host command:
+
+~~~sh
+./bin/alpine.agent mkiso
+./bin/alpine.agent mkiso ./custom-qga.yml
+./bin/alpine.agent mkiso "$HOME/Downloads/custom.iso"
+~~~
+
+With no argument, mkiso uses the bundled Alpine Virt configuration
+that installs and enables QEMU Guest Agent. A YAML path uses that host
+configuration; its iso.output_dir and iso.filename determine the
+host destination. Any other path selects the destination ISO filename.
+An existing directory or a path ending in / receives the configured
+ISO filename.
+
+The ISO is built inside the Alpine guest. The guest copies the completed
+image into the shared 9p directory, and the host copies it to the
+requested destination. The current host REPL pane and tmux window remain
+selected. Concise stage updates appear in that pane, while detailed
+stdout, stderr, and agent events stream into the detached mkiso-build
+window in the alpine tmux session.
+
+The default configuration is also available as
+examples/alpine-virt-qga.yml.
+
 ## Build Alpine ISOs in the guest
 
 The REPL exposes guest-side Alpine ISO building:

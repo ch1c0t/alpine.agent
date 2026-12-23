@@ -6,7 +6,9 @@ describe Alpine::MKISOConfig do
   it "resolves the host destination and guest copy command" do
     SpecSupport.with_state_directory do |directory|
       source = File.join(directory, "config.yml")
-      File.write(source, "iso:\n  output_dir: #{directory}\n  filename: test.iso\n")
+      content = "iso:\n  output_dir: #{directory}\n"
+      content += "  filename: test.iso\n"
+      File.write(source, content)
       config = Alpine::MKISOConfig.read(source)
 
       config.host_output_path.should eq(File.join(directory, "test.iso"))

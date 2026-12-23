@@ -7,7 +7,11 @@ describe Alpine::ISOBuildWindow do
     SpecSupport.with_state_directory do |directory|
       capture = File.join(directory, "args")
       tmux = File.join(directory, "tmux")
-      File.write(tmux, "#!/bin/sh\nprintf '%s\\n' \"$@\" > '#{capture}'\n")
+      script = [
+        "#!/bin/sh",
+        "printf '%s\\n' \"$@\" > '#{capture}'",
+      ].join("\n")
+      File.write(tmux, script)
       File.chmod(tmux, 0o700)
       path = File.join(directory, "mkiso.log")
       Alpine::ISOBuildWindow.new(path, tmux, "mkiso-build").start

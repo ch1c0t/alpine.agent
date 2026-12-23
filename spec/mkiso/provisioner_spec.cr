@@ -3,7 +3,7 @@ require "../../src/alpine"
 require "../support/bootstrap"
 
 describe Alpine::ISOProvisioner do
-  it "builds in the guest and stages the ISO through the shared mount" do
+  it "builds in the guest and stages the ISO in the shared mount" do
     SpecSupport.with_state_directory do |directory|
       shared = File.join(directory, "shared")
       Dir.mkdir_p(shared)
@@ -19,7 +19,8 @@ describe Alpine::ISOProvisioner do
       command = events.last
       command.should contain("alpine.iso build")
       command.should contain("cp -f \"$source\"")
-      command.should contain("/mnt/shared/alpine/mkiso/#{run.id}/image.iso")
+      path = "/mnt/shared/alpine/mkiso/#{run.id}/"
+      command.should contain(path + "image.iso")
     end
   end
 end
