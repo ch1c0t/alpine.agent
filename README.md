@@ -39,7 +39,8 @@ the ALPINE_AGENT_ISO environment variable, using an absolute path or a path
 relative to the current working directory:
 
 ~~~sh
-ALPINE_AGENT_ISO="$HOME/Downloads/ISOs/alpine-virt-3.24.2-x86_64.iso" ./bin/alpine.agent boot
+ALPINE_AGENT_ISO="$HOME/Downloads/ISOs/alpine-virt-3.24.2-x86_64.iso" \
+  ./bin/alpine.agent boot
 ~~~
 
 An explicitly configured path must refer to an existing, non-empty file;
@@ -86,8 +87,9 @@ Bootstrap has two stages, separated by one explicit handoff:
    installs, enables, and starts QEMU Guest Agent. When an APK cache is
    configured, the guest verifies that it is visible before installing QGA.
 2. **QEMU Guest Agent:** the host waits for the agent, verifies that commands
-   execute successfully, checks for `font-terminus` and `kbd` (included in the default ISO),
-   installs them if absent, then applies the 24px Terminus font.
+   execute successfully, checks for `font-terminus` and `kbd`
+   (included in the default ISO), installs them if absent, then applies
+   the 24px Terminus font.
 
 The guest console is only the bootstrap transport. Once QEMU Guest Agent is
 available, provisioning no longer simulates keyboard input.
