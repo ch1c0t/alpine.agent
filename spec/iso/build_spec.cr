@@ -21,7 +21,8 @@ describe Alpine::ISOProvisioner do
       command.should contain("grub-efi mtools squashfs-tools")
       command.should contain("ruby-bundler")
       command.should contain("bundle exec bgem")
-      expected = "alpine.iso build '/mnt/shared/alpine/iso/#{run.id}/config.yml'"
+      guest_config = "/mnt/shared/alpine/iso/#{run.id}/config.yml"
+      expected = "alpine.iso build '#{guest_config}'"
       command.should contain(expected)
     end
   end
