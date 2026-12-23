@@ -1,5 +1,5 @@
 SOURCE_REPOSITORY = "https://github.com/ch1c0t/alpine.iso.git"
-SOURCE_REVISION = "e9d4c7fa0157124b512737fd11198ba2a6ea8636"
+SOURCE_REVISION = "d8c8331c044ab5b128aadf209689db1faf5d7f5d"
 
 BINARY = Alpine::Binary.new(
   name: "alpine.iso",
