@@ -19,7 +19,6 @@ alpine:
 iso:
   tag: v3.25.1
   output_dir: ~/Downloads/ISOs
-  filename: alpine-virt-qga-v3.25.1-x86_64.iso
   profile: virt
   hostname: alpine
   aports_repository: https://gitlab.alpinelinux.org/alpine/aports.git

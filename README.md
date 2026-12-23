@@ -179,11 +179,13 @@ Run the synchronous host command:
 
 With no argument, mkiso uses the bundled Alpine Virt configuration
 that installs QEMU Guest Agent, `font-terminus`, and `kbd`, and enables
-`consolefont` at boot. A YAML path uses that host configuration; its
-iso.output_dir and iso.filename determine the
-host destination. Any other path selects the destination ISO filename.
-An existing directory or a path ending in / receives the configured
-ISO filename.
+`consolefont` at boot. When `iso.filename` is omitted, mkiso generates a
+unique UTC-timestamped name such as
+`alpine-20261224T001000Z-12345.iso`. The run identifier suffix prevents
+collisions between builds started in the same second. An explicitly
+configured filename remains unchanged. Any other path selects the
+destination ISO filename; an existing directory or a path ending in /
+receives the configured or generated filename.
 
 mkiso starts the host REPL session before provisioning or building begins.
 When launched outside tmux, it attaches to that REPL. From an existing

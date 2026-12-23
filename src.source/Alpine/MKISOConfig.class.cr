@@ -10,6 +10,8 @@ getter filename : String
 include HostPath
 include GuestCopy
 extend Read
+extend ResolveFilename
+extend TimestampedFilename
 
 def initialize(@output_dir : String, @filename : String)
   validate!
