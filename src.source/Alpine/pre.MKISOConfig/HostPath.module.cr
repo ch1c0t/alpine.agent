@@ -1,11 +1,24 @@
-def host_output_path(destination : String? = nil) : String
+def host_output_path(
+  destination : String? = nil,
+  shared_path : String? = nil
+) : String
   if path = destination
     expanded = expand_host_path(path)
     return File.join(expanded, @filename) if
       path.ends_with?("/") || Dir.exists?(expanded)
     return expanded
   end
-  File.expand_path(File.join(expand_host_path(@output_dir), @filename))
+  directory = expand_host_path(@output_dir)
+  directory = map_shared_path(directory, shared_path)
+  File.join(directory, @filename)
+end
+
+private def map_shared_path(path, shared_path)
+  return path unless shared = shared_path
+  return shared if path == "/mnt/shared"
+  prefix = "/mnt/shared/"
+  return path unless path.starts_with?(prefix)
+  File.join(shared, path[prefix.size..])
 end
 
 private def expand_host_path(path : String) : String

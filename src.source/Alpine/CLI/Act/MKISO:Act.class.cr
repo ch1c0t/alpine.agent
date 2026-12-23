@@ -1,3 +1,5 @@
+include Paths
+
 def validate_arguments
   if @arguments.size > 1
     STDERR.puts "Usage: alpine.agent mkiso [PATH]"
