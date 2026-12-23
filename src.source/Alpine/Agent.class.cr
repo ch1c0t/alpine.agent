@@ -30,6 +30,7 @@ extend ISO
 include Initialize
 include Boot
 include CMDDIntegration
+include ISOBuildExecution
 include ISOBuild
 include ISOValidation
 include Terminate

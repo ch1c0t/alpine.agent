@@ -1,5 +1,3 @@
-include ISOBuildExecution
-
 def start_iso_build(config_path : String) : Nil
   @iso_build_mutex.synchronize do
     raise "An ISO build is already running" if @iso_build_running
