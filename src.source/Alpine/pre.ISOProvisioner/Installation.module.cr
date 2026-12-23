@@ -1,5 +1,6 @@
 include BuilderCache
 include BuilderCompile
+include BuilderStore
 include BuilderTools
 
 private def install_builder_command : String
