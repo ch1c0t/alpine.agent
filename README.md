@@ -87,8 +87,10 @@ Bootstrap has two stages, separated by one explicit handoff:
    installs, enables, and starts QEMU Guest Agent. When an APK cache is
    configured, the guest verifies that it is visible before installing QGA.
 2. **QEMU Guest Agent:** the host waits for the agent, verifies that commands
-   execute successfully, then prepares the shared 9p directory. The custom
-   ISO configures the 24px Terminus font through OpenRC during boot.
+   execute successfully, prepares the shared 9p directory, and ensures the
+   24px Terminus font. Custom ISOs skip runtime font setup when OpenRC's
+   `consolefont` service and the matching boot configuration are present.
+   Stock ISOs install the font packages if needed and run `setfont`.
 
 The guest console is only the bootstrap transport. Once QEMU Guest Agent is
 available, provisioning no longer simulates keyboard input.
@@ -137,9 +139,9 @@ Alpine 3.25 on x86_64; other recognized ISO names get their own cache
 directory. Disk boots and ISO names that do not identify a release and
 architecture continue to install packages without the persistent cache.
 
-APK receives `--cache-dir` and `--cache-predownload` for QEMU Guest Agent
-and its dependencies. The first boot downloads
-missing archives into the host cache. On later boots, APK can reuse a cached
+APK receives `--cache-dir` and `--cache-predownload` for QEMU Guest Agent,
+its dependencies, and the Terminus packages when a stock ISO needs them.
+The first boot downloads missing archives into the host cache. On later boots, APK can reuse a cached
 archive when it matches the package selected from the configured repository
 indexes; if the repository publishes a different package version or digest,
 APK downloads and caches that package instead. Normal repository and package
@@ -204,11 +206,16 @@ The REPL exposes guest-side Alpine ISO building:
 - `iso build CONFIG.yml` — build an ISO natively inside the guest, streaming
   output to the detached `iso-build` tmux window.
 
-The default ISO includes `font-terminus` and `kbd`, sets
+The custom ISO includes `font-terminus` and `kbd`, sets
 `/etc/conf.d/consolefont` to `ter-124n.psf.gz`, and enables OpenRC's
 `consolefont` service in the `boot` runlevel. This applies the 24px
 Terminus font during boot, before the login prompt. The bootloader and early
 kernel messages may still use their own earlier font.
+
+For stock ISOs such as `alpine-virt-3.25.1-x86_64.iso`, the agent checks for
+that boot-time configuration after QEMU Guest Agent connects. If it is absent,
+the agent refreshes APK indexes when either font package is missing, installs
+`font-terminus` and `kbd`, and runs `setfont` for the current boot.
 
 The agent installs the pinned `alpine.iso` executable inside the guest. It
 builds a statically linked binary there and caches it by source revision and
