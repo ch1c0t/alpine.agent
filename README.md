@@ -91,7 +91,9 @@ Bootstrap has two stages, separated by one explicit handoff:
 
 The guest console is only the bootstrap transport. Once QEMU Guest Agent is
 available, provisioning no longer simulates keyboard input.
-This boundary keeps the bootstrap easy to reason about: console commands exist only to bring up QGA; every later guest operation uses the same structured command API.
+This boundary keeps the bootstrap easy to reason about: console commands exist
+only to bring up QGA; every later guest operation uses the same structured
+command API.
 
 ## Install and run cmdd
 
@@ -120,8 +122,8 @@ The host copies the file into the VM's shared 9p directory and runs
 `cmdd` against that guest-side copy. Commands run sequentially in the guest.
 The host REPL remains available while provisioning and command execution run.
 
-For an ISO whose filename identifies its Alpine release and architecture, the
-cache lives in the QEMU shared directory under:
+For an ISO whose filename identifies its Alpine release and architecture,
+the cache lives in the QEMU shared directory under:
 
 ~~~text
 alpine/apk-cache/v3.25/x86_64/
@@ -159,23 +161,58 @@ transcription of `/proc/mounts` paths.
 The default Virt ISO boots diskless. Package installations and runlevel changes
 made in that live guest are not persisted across reboots, but the package cache
 in the host shared directory is persistent. This means QEMU Guest Agent is
-still installed on each boot, while its package archive and dependencies can be
-reused. Persistence of the guest's installed state through Alpine LBU or a
+still installed on each boot, while its package archive and dependencies can
+be reused. Persistence of the guest's installed state through Alpine LBU or a
 custom ISO is not configured yet.
+
+## Build Alpine ISOs in the guest
+
+The REPL exposes guest-side Alpine ISO building:
+
+- `iso validate CONFIG.yml` — transfer and validate a configuration inside
+  the running Alpine guest.
+- `iso build CONFIG.yml` — build an ISO natively inside the guest, streaming
+  output to the detached `iso-build` tmux window.
+
+The agent installs the pinned `alpine.iso` executable inside the guest. It
+builds a statically linked binary there and caches it by source revision and
+guest architecture. The builder compiles the committed generated Crystal
+sources from `src/` directly; it does not run Ruby, Bundler, or BGem, and
+`alpine.iso` has no Shards dependencies. The `cmdd` binary uses the same
+builder and runs `shards install` for its pinned Crystal dependencies.
+Both binaries are statically linked and verified before entering the shared
+cache. The ISO itself is built with Alpine's native `mkimage.sh`; Docker is
+not used. Native ISO build prerequisites are installed in the guest through
+APK, using the existing shared APK cache.
+
+The guest's root filesystem is diskless, so configure the ISO output and
+builder state under the shared mount to retain them after the VM stops. For
+example:
+
+~~~yaml
+iso:
+  output_dir: /mnt/shared/alpine/iso/output
+
+state_dir: /mnt/shared/alpine/iso/runs
+~~~
+
+See [ch1c0t/alpine.iso](https://github.com/ch1c0t/alpine.iso) for the
+configuration schema and additional options.
 
 The REPL provides:
 
-- ocr — recognize text in the latest captured guest display frame.
-- bootstrap — retry guest provisioning after a failure.
-- font <height> — change the guest console font height in pixels. Supported
-  heights are 12, 14, 16, 18, 20, 22, 24, 28, 32. For example, font 16
-  selects ter-116n, and font 32 selects ter-132n. Font changes are executed
+- `ocr` — recognize text in the latest captured guest display frame.
+- `bootstrap` — retry guest provisioning after a failure.
+- `font <height>` — change the guest console font height in pixels. Supported
+  heights are 12, 14, 16, 18, 20, 22, 24, 28, 32. For example, `font 16`
+  selects ter-116n, and `font 32` selects ter-132n. Font changes are executed
   through QEMU Guest Agent.
 
 If automatic provisioning fails, its error is written to the host log and the
-host REPL stays available. Inspect the guest with ocr and retry with bootstrap.
+host REPL stays available. Inspect the guest with `ocr` and retry with
+`bootstrap`.
 
-Set ALPINE_AGENT_REPL_FOCUS=false to leave the current tmux client in the boot
-pane. Switch to the REPL with: tmux switch-client -t alpine.
+Set `ALPINE_AGENT_REPL_FOCUS=false` to leave the current tmux client in the
+boot pane. Switch to the REPL with: `tmux switch-client -t alpine`.
 
-Set XEPHYR_LOG_LEVEL=DEBUG or TRACE for more diagnostics.
+Set `XEPHYR_LOG_LEVEL=DEBUG` or `TRACE` for more diagnostics.

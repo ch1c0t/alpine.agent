@@ -1,0 +1,31 @@
+@name : String
+@repository : String
+@revision : String
+@target : String
+@install_path : String
+@shards : Bool
+@packages : Array(String)
+
+getter name : String
+getter repository : String
+getter revision : String
+getter target : String
+getter install_path : String
+getter shards : Bool
+getter packages : Array(String)
+
+include Fingerprint
+include Validate
+
+def initialize(
+  @name : String,
+  @repository : String,
+  @revision : String,
+  @target : String,
+  @install_path : String,
+  @shards : Bool = false,
+  packages : Array(String) = [] of String
+)
+  @packages = packages.uniq.sort
+  validate!
+end

@@ -1,6 +1,9 @@
 include OCR
 include Bootstrap
 include Font
+include ISO
+include ISOValidation
+include ISOBuild
 
 def initialize(
   @agent : Agent,
@@ -16,4 +19,5 @@ private def register_commands(repl) : Nil
   register_ocr(repl)
   register_bootstrap(repl)
   register_font(repl)
+  register_iso(repl)
 end
