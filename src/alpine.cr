@@ -952,16 +952,25 @@ module Alpine
       private def build : String
         commands = [
           "  echo 'Cache miss; building static #{@binary.name}'",
+          "  echo 'Installing build dependencies'",
           "  #{apk_add_command(compiler_packages)}",
+          "  echo 'Preparing source workspace'",
           "  work=\"$(mktemp -d '/tmp/alpine-binary.XXXXXX')\"",
           "  trap 'rm -rf \"$work\"' EXIT",
           "  git init \"$work\" >/dev/null 2>&1",
+          "  echo 'Fetching pinned source revision'",
           "  git -C \"$work\" fetch --depth 1 " +
             "'#{@binary.repository}' '#{@binary.revision}'",
           "  git -C \"$work\" checkout --detach FETCH_HEAD",
+          "  echo 'Source checkout ready'",
           "  cd \"$work\"",
         ]
-        commands << "  shards install" if @binary.shards
+        if @binary.shards
+          commands << "  echo 'Resolving Shards dependencies'"
+          commands << "  shards install"
+          commands << "  echo 'Shards dependencies installed'"
+        end
+        commands << "  echo 'Compiling static #{@binary.name}'"
         commands.concat(compile_commands)
         commands.concat(store_commands)
         commands.join("\n")
@@ -1010,10 +1019,13 @@ module Alpine
           "  mkdir -p bin",
           "  crystal build '#{@binary.target}' --release --static " +
             "--no-debug -o 'bin/#{@binary.name}'",
+          "  echo 'Compilation completed'",
+          "  echo 'Verifying static linkage'",
           "  readelf -l 'bin/#{@binary.name}' > program.headers",
           "  readelf -d 'bin/#{@binary.name}' > program.dynamic",
           "  ! grep -q INTERP program.headers",
           "  ! grep -q NEEDED program.dynamic",
+          "  echo 'Static linkage verified'",
         ]
       end
     end
@@ -1049,6 +1061,7 @@ module Alpine
     module Store
       private def store_commands : Array(String)
         [
+          "  echo 'Storing cached binary'",
           "  mkdir -p \"$cache_dir\"",
           "  cache_tmp=\"$cache.tmp.$$\"",
           "  install -m 755 'bin/#{@binary.name}' \"$cache_tmp\"",
@@ -1059,6 +1072,7 @@ module Alpine
           "  manifest_tmp=\"$manifest.tmp.$$\"",
           manifest_command,
           "  mv -f \"$manifest_tmp\" \"$manifest\"",
+          "  echo 'Cached binary stored'",
           "  cd /",
         ]
       end
