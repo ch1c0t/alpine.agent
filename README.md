@@ -182,11 +182,9 @@ host destination. Any other path selects the destination ISO filename.
 An existing directory or a path ending in / receives the configured
 ISO filename.
 
-The ISO is built inside the Alpine guest. The guest copies the completed
-image into the shared 9p directory, and the host copies it to the
-requested destination. The current host REPL pane and tmux window remain
-selected. Concise stage updates appear in that pane, while detailed
-stdout, stderr, and agent events stream into the detached mkiso-build
+mkiso starts the host REPL session before provisioning or building begins.
+It leaves the invoking pane focused. Concise stage updates appear there,
+while detailed stdout, stderr, and agent events stream into the detached mkiso-build
 window in the alpine tmux session.
 
 The default configuration is also available as

@@ -3,7 +3,9 @@ private def bootstrap_in_background : Nil
     begin
       if @install_cmdd
         if @agent.bootstrap_cmdd
-          @agent.run_cmdd(@commands_file) if @commands_file
+          if commands_file = @commands_file
+            @agent.run_cmdd(commands_file)
+          end
         end
       elsif request = @mkiso_request
         run_mkiso(request)
