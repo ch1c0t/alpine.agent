@@ -23,7 +23,7 @@ end
 private def existing_target : String?
   output = IO::Memory.new
   Process.run(@tmux_command, ["list-windows", "-t", SESSION,
-    "-F", "\\#{window_id}|\\#{window_name}"],
+    "-F", "\#{window_id}|\#{window_name}"],
     output: output, error: Process::Redirect::Close)
   line = output.to_s.lines.find do |entry|
     entry.chomp.split("|", 2).last? == @name
