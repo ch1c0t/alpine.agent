@@ -1848,12 +1848,12 @@ module Alpine
         return source if iso && mapping_has_key?(iso, "filename")
         unless iso
           iso = YAML::Nodes::Mapping.new
-          root << YAML::Nodes::Scalar.new("iso")
-          root << iso
+          root[YAML::Nodes::Scalar.new("iso")] = iso
         end
         iso << YAML::Nodes::Scalar.new("filename")
         iso << YAML::Nodes::Scalar.new(timestamped_filename(run_id, now))
-        File.write(destination, document.to_yaml)
+        yaml = YAML.build { |builder| document.to_yaml(builder) }
+        File.write(destination, yaml)
         destination
       end
       
