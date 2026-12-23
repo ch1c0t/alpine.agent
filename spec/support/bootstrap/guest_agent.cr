@@ -26,9 +26,9 @@ module SpecSupport
       @events << "qga.execute_streaming:#{command}"
       return if command.starts_with?("cmdd ")
       yield :stdout, "cmdd build "
-      yield :stdout, "output\\npartial"
+      yield :stdout, "output\npartial"
       yield :stderr, "cmdd build diag"
-      yield :stderr, "nostics\\n"
+      yield :stderr, "nostics\n"
       raise @streaming_error.not_nil! if @streaming_error
     end
   end

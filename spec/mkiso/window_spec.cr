@@ -5,6 +5,7 @@ require "../support/state_directory"
 describe Alpine::ISOBuildWindow do
   it "opens a detached mkiso log window without selecting it" do
     SpecSupport.with_state_directory do |directory|
+      Dir.mkdir_p(directory)
       capture = File.join(directory, "args")
       tmux = File.join(directory, "tmux")
       script = [
