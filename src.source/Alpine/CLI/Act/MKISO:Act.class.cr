@@ -1,3 +1,4 @@
+include ConfigPath
 include Paths
 
 def validate_arguments

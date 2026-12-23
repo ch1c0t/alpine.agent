@@ -1239,24 +1239,10 @@ module Alpine
       end
     
       class MKISO < Act
-        module Paths
-          private def resolve_paths(agent) : Tuple(String, String)
-            path = @arguments.first?
-            config, shared = config_path(agent, path)
-            resolved = File.join(agent.run.directory, "mkiso-resolved.yml")
-            config = Alpine::MKISOConfig.resolve_filename(
-              config, resolved, agent.run.id
-            )
-            settings = Alpine::MKISOConfig.read(config)
-            destination = if shared
-              settings.host_output_path(nil, agent.vm.shared_path)
-            else
-              settings.host_output_path(path)
-            end
-            {config, destination}
-          end
-          
-          private def config_path(agent, path) : Tuple(String, Bool)
+        module ConfigPath
+          private def config_path(
+            agent, path
+          ) : Tuple(String, Bool)
             if path && config_argument?(path)
               {expand_argument_path(path), true}
             else
@@ -1281,7 +1267,27 @@ module Alpine
           end
           
         end
+
+        module Paths
+          private def resolve_paths(agent) : Tuple(String, String)
+            path = @arguments.first?
+            config, shared = config_path(agent, path)
+            resolved = File.join(agent.run.directory, "mkiso-resolved.yml")
+            config = Alpine::MKISOConfig.resolve_filename(
+              config, resolved, agent.run.id
+            )
+            settings = Alpine::MKISOConfig.read(config)
+            destination = if shared
+              settings.host_output_path(nil, agent.vm.shared_path)
+            else
+              settings.host_output_path(path)
+            end
+            {config, destination}
+          end
+          
+        end
       
+        include ConfigPath
         include Paths
         
         def validate_arguments
@@ -1868,6 +1874,10 @@ module Alpine
         false
       end
       
+      
+    end
+  
+    module TimestampedFilename
       private def timestamped_filename(run_id : String, now : Time) : String
         suffix = run_id.split("-", 2)[1]?
         raise ArgumentError.new("Invalid run ID: #{run_id}") unless suffix
@@ -1890,6 +1900,7 @@ module Alpine
     include GuestCopy
     extend Read
     extend ResolveFilename
+    extend TimestampedFilename
     
     def initialize(@output_dir : String, @filename : String)
       validate!
