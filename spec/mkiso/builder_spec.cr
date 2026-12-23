@@ -1,7 +1,6 @@
 require "spec"
 require "../../src/alpine"
 require "../support/bootstrap"
-require "./support/staging_guest"
 
 describe Alpine::MKISOBuilder do
   it "validates, builds in the guest, and copies the ISO to the host" do
@@ -10,7 +9,7 @@ describe Alpine::MKISOBuilder do
       Dir.mkdir_p(shared)
       run = Alpine::Run.new(directory)
       stage = File.join(shared, "alpine", "mkiso", run.id, "image.iso")
-      guest = SpecSupport::StagingGuest.new(stage, [] of String)
+      guest = SpecSupport::GuestAgent.new([] of String, stage_path: stage)
       provisioner = Alpine::ISOProvisioner.new(guest, run, nil, shared)
       config = File.join(directory, "iso.yml")
       File.write(config, "iso:\n  filename: custom.iso\n")

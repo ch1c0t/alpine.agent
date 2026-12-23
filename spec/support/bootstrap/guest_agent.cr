@@ -6,7 +6,8 @@ module SpecSupport
     def initialize(
       @events : Array(String),
       @connected = false,
-      @streaming_error : String? = nil
+      @streaming_error : String? = nil,
+      @stage_path : String? = nil
     )
     end
     def connected? : Bool
@@ -23,6 +24,8 @@ module SpecSupport
     def execute_streaming(command : String,
       timeout : Time::Span = 30.seconds,
       &on_output : Symbol, String ->) : Nil
+      stage = @stage_path
+      File.write(stage, "fake ISO") if stage && command.includes?("cp -f")
       @events << "qga.execute_streaming:#{command}"
       return if command.starts_with?("cmdd ")
       yield :stdout, "cmdd build "
