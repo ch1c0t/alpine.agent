@@ -9,7 +9,12 @@ def run(
   execute_build(config_path, destination, log_path, &on_status)
 end
 
-private def execute_build(config, destination, log_path, &on_status)
+private def execute_build(
+  config : String,
+  destination : String,
+  log_path : String,
+  &on_status : String ->
+) : Nil
   File.open(log_path, "a") do |log|
     on_status.call("Validating ISO configuration in guest...")
     @provisioner.validate(config) { |s, c| write_output(log, s, c) }
