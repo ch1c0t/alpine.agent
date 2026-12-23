@@ -87,9 +87,8 @@ Bootstrap has two stages, separated by one explicit handoff:
    installs, enables, and starts QEMU Guest Agent. When an APK cache is
    configured, the guest verifies that it is visible before installing QGA.
 2. **QEMU Guest Agent:** the host waits for the agent, verifies that commands
-   execute successfully, checks for `font-terminus` and `kbd`
-   (included in the default ISO), installs them if absent, then applies
-   the 24px Terminus font.
+   execute successfully, then prepares the shared 9p directory. The custom
+   ISO configures the 24px Terminus font through OpenRC during boot.
 
 The guest console is only the bootstrap transport. Once QEMU Guest Agent is
 available, provisioning no longer simulates keyboard input.
@@ -138,8 +137,8 @@ Alpine 3.25 on x86_64; other recognized ISO names get their own cache
 directory. Disk boots and ISO names that do not identify a release and
 architecture continue to install packages without the persistent cache.
 
-APK receives `--cache-dir` and `--cache-predownload` for QEMU Guest Agent,
-its dependencies, `font-terminus`, and `kbd`. The first boot downloads
+APK receives `--cache-dir` and `--cache-predownload` for QEMU Guest Agent
+and its dependencies. The first boot downloads
 missing archives into the host cache. On later boots, APK can reuse a cached
 archive when it matches the package selected from the configured repository
 indexes; if the repository publishes a different package version or digest,
@@ -161,11 +160,10 @@ to use the cache. This functional check avoids relying on exact OCR
 transcription of `/proc/mounts` paths.
 
 The default Virt ISO boots diskless. Package installations and runlevel changes
-made in that live guest are not persisted across reboots, but the package cache
-in the host shared directory is persistent. This means QEMU Guest Agent is
-still installed on each boot, while its package archive and dependencies can
-be reused. Persistence of the guest's installed state through Alpine LBU or a
-custom ISO is not configured yet.
+made in that live guest are not persisted across reboots, but the custom ISO's
+baked-in packages and apkovl configuration are applied on each boot. QEMU
+Guest Agent is still installed on each boot, while its package archive and
+dependencies can be reused.
 
 ## Build an ISO and copy it to the host
 
@@ -205,6 +203,12 @@ The REPL exposes guest-side Alpine ISO building:
 - `iso build CONFIG.yml` — build an ISO natively inside the guest, streaming
   output to the detached `iso-build` tmux window.
 
+The default ISO includes `font-terminus` and `kbd`, sets
+`/etc/conf.d/consolefont` to `ter-124n.psf.gz`, and enables OpenRC's
+`consolefont` service in the `boot` runlevel. This applies the 24px
+Terminus font during boot, before the login prompt. The bootloader and early
+kernel messages may still use their own earlier font.
+
 The agent installs the pinned `alpine.iso` executable inside the guest. It
 builds a statically linked binary there and caches it by source revision and
 guest architecture. The builder compiles the committed generated Crystal
@@ -234,10 +238,11 @@ The REPL provides:
 
 - `ocr` — recognize text in the latest captured guest display frame.
 - `bootstrap` — retry guest provisioning after a failure.
-- `font <height>` — change the guest console font height in pixels. Supported
-  heights are 12, 14, 16, 18, 20, 22, 24, 28, 32. For example, `font 16`
-  selects ter-116n, and `font 32` selects ter-132n. Font changes are executed
-  through QEMU Guest Agent.
+- `font <height>` — temporarily change the guest console font height in
+  pixels. Supported heights are 12, 14, 16, 18, 20, 22, 24, 28, 32. For
+  example, `font 16` selects ter-116n, and `font 32` selects ter-132n.
+  Changes are executed through QEMU Guest Agent; the ISO's 24px default
+  is reapplied on the next boot.
 
 If automatic provisioning fails, its error is written to the host log and the
 host REPL stays available. Inspect the guest with `ocr` and retry with

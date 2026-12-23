@@ -10,9 +10,7 @@ def initialize(
     console, @run, package_cache
   )
   @guest_agent = guest_agent
-  @provisioner = GuestProvisioner.new(
-    guest_agent, @run, package_cache
-  )
+  @provisioner = GuestProvisioner.new(guest_agent, @run)
   @mutex = Mutex.new
   @state = State::Pending
 end
