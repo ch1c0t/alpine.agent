@@ -4,8 +4,9 @@ def host_output_path(
 ) : String
   if path = destination
     expanded = expand_host_path(path)
-    return File.join(expanded, @filename) if
-      path.ends_with?("/") || Dir.exists?(expanded)
+    is_directory = path.ends_with?("/") || Dir.exists?(expanded)
+    is_directory ||= File.extname(expanded).downcase != ".iso"
+    return File.join(expanded, @filename) if is_directory
     return expanded
   end
   directory = expand_host_path(@output_dir)
