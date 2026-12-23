@@ -1272,12 +1272,10 @@ module Alpine
         end
         
         protected def perform(agent : Alpine::Agent) : Nil
-          config_path, destination = resolve_paths(agent)
-          puts "Preparing Alpine guest..."
-          unless agent.guest_provisioned? || agent.bootstrap
-            raise "Alpine guest provisioning did not complete"
-          end
-          agent.mkiso(config_path, destination) { |status| puts status }
+          config, destination = resolve_paths(agent)
+          Log.info { "Alpine agent is running. Starting mkiso REPL." }
+          request = Alpine::MKISORequest.new(config, destination)
+          Alpine::REPL.new(agent, mkiso_request: request).run
         end
       end
     end
@@ -1555,12 +1553,47 @@ module Alpine
         Dir.mkdir_p(host_dir)
         host_path = File.join(host_dir, "image.iso")
         guest_path = File.join("/mnt/shared", relative, "image.iso")
-        command = [
-          build_command(guest_config),
-          settings.guest_copy_command(guest_path),
-        ].join("\n")
+        guest_log = File.join("/mnt/shared", relative, "build.log")
+        command = build_to_shared_command(
+          guest_config, guest_path, guest_log, settings
+        )
         @guest_agent.execute_streaming(command, 3600.seconds, &on_output)
         host_path
+      end
+    end
+  
+    module StagedBuild
+      private def build_to_shared_command(
+        guest_config : String,
+        guest_iso : String,
+        guest_log : String,
+        settings : MKISOConfig
+      ) : String
+        [
+          install_builder_command,
+          build_tools_command,
+          "set +e",
+          "build_output=$(alpine.iso build #{shell_quote(guest_config)} 2>&1)",
+          "build_status=$?",
+          "printf '%s\\n' \"$build_output\"",
+          "build_log=$(printf '%s\\n' \"$build_output\" | " +
+            "sed -n 's/^Build log: //p' | tail -n 1)",
+          "if [ -n \"$build_log\" ] && [ -f \"$build_log\" ]; then",
+          "  cp \"$build_log\" #{shell_quote(guest_log)} || exit $?",
+          "  if [ \"$build_status\" -ne 0 ]; then",
+          "    echo '--- guest build log (last 80 lines) ---'",
+          "    tail -n 80 \"$build_log\"",
+          "  fi",
+          "fi",
+          "if [ \"$build_status\" -eq 0 ]; then",
+          settings.guest_copy_command(guest_iso),
+          "  build_status=$?",
+          "fi",
+          "if [ -f #{shell_quote(guest_log)} ]; then",
+          "  echo \"Build log saved: #{guest_log}\"",
+          "fi",
+          "exit \"$build_status\"",
+        ].join("\n")
       end
     end
   
@@ -1587,6 +1620,7 @@ module Alpine
     include Execution
     include StageOutput
     include BuilderTools
+    include StagedBuild
     
     def initialize(
       @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
@@ -1788,6 +1822,14 @@ module Alpine
       raise "ISO output directory is empty" if @output_dir.strip.empty?
       valid = @filename.matches?(/\A[A-Za-z0-9][A-Za-z0-9_.-]*\.iso\z/)
       raise "Invalid ISO filename: #{@filename}" unless valid
+    end
+  end
+
+  class MKISORequest
+    getter config_path : String
+    getter destination : String
+    
+    def initialize(@config_path : String, @destination : String)
     end
   end
 
@@ -2016,7 +2058,8 @@ module Alpine
       def initialize(
         @agent : Agent,
         @install_cmdd : Bool = false,
-        @commands_file : String? = nil
+        @commands_file : String? = nil,
+        @mkiso_request : MKISORequest? = nil
       )
         @definition = TmuxREPL.define("alpine") do |repl|
           register_commands(repl)
@@ -2045,6 +2088,10 @@ module Alpine
           raise ArgumentError.new("#{message}; got #{value.inspect}")
         end
       end
+      
+      def focus_for(mkiso : Bool) : Bool
+        mkiso ? false : focus?
+      end
     end
   
     module Lifecycle
@@ -2058,20 +2105,37 @@ module Alpine
                     @agent.run_cmdd(commands_file)
                   end
                 end
+              elsif request = @mkiso_request
+                run_mkiso(request)
               else
                 @agent.bootstrap
               end
             rescue error
               Log.error do
-                message = if @install_cmdd
-                  "Automatic cmdd setup failed; host REPL remains available: "
-                else
-                  "Automatic guest bootstrap failed; host REPL remains "
-                end
+                message = setup_error_prefix
                 message += error.message || error.to_s
                 message
               end
             end
+          end
+        end
+        
+        private def setup_error_prefix : String
+          return "Automatic cmdd setup failed; host REPL remains available: " if
+            @install_cmdd
+          return "Automatic mkiso failed; host REPL remains available: " if
+            @mkiso_request
+          "Automatic guest bootstrap failed; host REPL remains available: "
+        end
+      end
+    
+      module MKISO
+        private def run_mkiso(request : MKISORequest) : Nil
+          puts "Preparing Alpine guest..."
+          ready = @agent.guest_provisioned? || @agent.bootstrap
+          raise "Alpine guest provisioning did not complete" unless ready
+          @agent.mkiso(request.config_path, request.destination) do |status|
+            puts status
           end
         end
       end
@@ -2107,6 +2171,7 @@ module Alpine
       end
     
       include Session
+      include MKISO
       include AutomaticBootstrap
       include Shutdown
       
@@ -2114,7 +2179,7 @@ module Alpine
         Signal::INT.trap { terminate_on_signal }
         Signal::TERM.trap { terminate_on_signal }
         begin
-          focus = self.class.focus?
+          focus = self.class.focus_for(!@mkiso_request.nil?)
           @definition.start(focus: focus)
           @started = true
           log_session(focus)
