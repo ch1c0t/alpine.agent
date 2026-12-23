@@ -8,7 +8,9 @@ module SpecSupport
       timeout : Time::Span = 30.seconds,
       &on_output : Symbol, String ->) : Nil
       File.write(@stage_path, "fake ISO") if command.includes?("cp -f")
-      super(command, timeout, &on_output)
+      super(command, timeout) do |stream, chunk|
+        yield stream, chunk
+      end
     end
   end
 end
