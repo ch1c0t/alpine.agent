@@ -11,6 +11,7 @@ private def store_commands : Array(String)
     "  manifest_tmp=\"$manifest.tmp.$$\"",
     manifest_command,
     "  mv -f \"$manifest_tmp\" \"$manifest\"",
+    "  echo 'Cached binary stored'",
     "  cd /",
   ]
 end
@@ -23,6 +24,5 @@ private def manifest_command : String
     "  printf 'linkage: static\\ndefinition: %s\\ncompiler: %s\\n' " +
       "'#{@binary.fingerprint}' \"$compiler_version\" >> " +
       "\"$manifest_tmp\"",
-    "  echo 'Cached binary stored'",
   ].join("\n")
 end
