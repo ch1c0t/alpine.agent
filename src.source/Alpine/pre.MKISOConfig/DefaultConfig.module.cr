@@ -9,6 +9,8 @@ alpine:
     - font-terminus
     - kbd
   services:
+    boot:
+      - consolefont
     default:
       - qemu-guest-agent
   modules:

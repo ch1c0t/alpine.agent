@@ -8,6 +8,7 @@ describe Alpine::MKISOConfig do
     config.should contain("qemu-guest-agent-openrc")
     config.should contain("font-terminus")
     config.should contain("kbd")
+    config.should contain("consolefont")
     config.should contain("virtio_console")
     config.should contain("profile: virt")
     config.should contain("filename: alpine-virt-qga")

@@ -1581,7 +1581,7 @@ module Alpine
     end
   
     SOURCE_REPOSITORY = "https://github.com/ch1c0t/alpine.iso.git"
-    SOURCE_REVISION = "e9d4c7fa0157124b512737fd11198ba2a6ea8636"
+    SOURCE_REVISION = "0f1fcb8943ee229b91e6926b2504fccf63b9ac2b"
     
     BINARY = Alpine::Binary.new(
       name: "alpine.iso",
@@ -1698,6 +1698,8 @@ module Alpine
           - font-terminus
           - kbd
         services:
+          boot:
+            - consolefont
           default:
             - qemu-guest-agent
         modules:

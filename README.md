@@ -176,8 +176,9 @@ Run the synchronous host command:
 ~~~
 
 With no argument, mkiso uses the bundled Alpine Virt configuration
-that installs QEMU Guest Agent, `font-terminus`, and `kbd`. A YAML path uses that host
-configuration; its iso.output_dir and iso.filename determine the
+that installs QEMU Guest Agent, `font-terminus`, and `kbd`, and enables
+`consolefont` at boot. A YAML path uses that host configuration; its
+iso.output_dir and iso.filename determine the
 host destination. Any other path selects the destination ISO filename.
 An existing directory or a path ending in / receives the configured
 ISO filename.
