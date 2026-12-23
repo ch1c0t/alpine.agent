@@ -1,6 +1,7 @@
 require "qemu"
 require "tmux_repl"
 require "json"
+require "yaml"
 require "digest/sha256"
 
 module Alpine
@@ -813,6 +814,25 @@ module Alpine
       end
     end
   
+    module MKISO
+      def mkiso(
+        config_path : String,
+        destination : String,
+        &on_status : String ->
+      ) : Nil
+        @iso_build_mutex.synchronize do
+          raise "An ISO build is already running" if @iso_build_running
+          @iso_build_running = true
+        end
+        begin
+          Alpine::MKISOBuilder.new(@run, @iso_provisioner)
+            .run(config_path, destination, &on_status)
+        ensure
+          @iso_build_mutex.synchronize { @iso_build_running = false }
+        end
+      end
+    end
+  
     module Terminate
       def terminate : Bool
         return true if @terminated
@@ -837,7 +857,6 @@ module Alpine
   
     ISO_ENV = "ALPINE_AGENT_ISO"
     DEFAULT_ISO_FILENAME = "alpine-virt-3.25.1-x86_64.iso"
-    
     @vm : QEMU::VM
     @interaction : QEMU::Interaction
     @package_cache : Alpine::PackageCache?
@@ -869,6 +888,7 @@ module Alpine
     include CMDDIntegration
     include ISOBuildExecution
     include ISOBuild
+    include MKISO
     include ISOValidation
     include Terminate
   end
@@ -1135,8 +1155,10 @@ module Alpine
         Act::Boot.new(args).run
       when "cmdd"
         Act::CMDD.new(args).run
+      when "mkiso"
+        Act::MKISO.new(args).run
       else
-        STDERR.puts "Usage: alpine.agent boot | cmdd [PATH_TO_YAML_FILE]"
+        STDERR.puts "Usage: alpine.agent boot | cmdd | mkiso [PATH]"
         STDERR.puts "       alpine.agent --help | --version"
         exit 1
       end
@@ -1198,6 +1220,64 @@ module Alpine
         protected def perform(agent : Alpine::Agent) : Nil
           Log.info { "Alpine agent is running. Starting cmdd REPL." }
           Alpine::REPL.new(agent, true, @arguments.first?).run
+        end
+      end
+    
+      class MKISO < Act
+        module Paths
+          private def resolve_paths(agent) : Tuple(String, String)
+            path = @arguments.first?
+            if path && config_argument?(path)
+              config = expand_argument_path(path)
+              settings = Alpine::MKISOConfig.read(config)
+              destination = settings.host_output_path(nil, agent.vm.shared_path)
+              {config, destination}
+            else
+              config = File.join(agent.run.directory, "mkiso-default.yml")
+              File.write(config, Alpine::MKISOConfig::DEFAULT_CONFIG)
+              settings = Alpine::MKISOConfig.read(config)
+              {config, settings.host_output_path(path)}
+            end
+          end
+          
+          private def config_argument?(path : String) : Bool
+            extension = File.extname(path).downcase
+            return true if %w(.yml .yaml).includes?(extension)
+            extension != ".iso" && File.file?(path)
+          end
+          
+          private def expand_argument_path(path : String) : String
+            home = ENV.fetch("HOME", Dir.current)
+            return home if path == "~"
+            return File.expand_path(File.join(home, path[2..])) if
+              path.starts_with?("~/")
+            File.expand_path(path)
+          end
+        end
+      
+        include Paths
+        
+        def validate_arguments
+          if @arguments.size > 1
+            STDERR.puts "Usage: alpine.agent mkiso [PATH]"
+            exit 1
+          end
+          if path = @arguments.first?
+            expanded = expand_argument_path(path)
+            if config_argument?(expanded) && !File.file?(expanded)
+              STDERR.puts "YAML config not found: #{expanded}"
+              exit 1
+            end
+          end
+        end
+        
+        protected def perform(agent : Alpine::Agent) : Nil
+          config_path, destination = resolve_paths(agent)
+          puts "Preparing Alpine guest..."
+          unless agent.guest_provisioned? || agent.bootstrap
+            raise "Alpine guest provisioning did not complete"
+          end
+          agent.mkiso(config_path, destination) { |status| puts status }
         end
       end
     end
@@ -1355,21 +1435,23 @@ module Alpine
     SESSION = "=alpine"
     NAME = "iso-build"
     
-    def initialize(@path : String, @tmux_command : String = "tmux"); end
+    def initialize(
+      @path : String,
+      @tmux_command : String = "tmux",
+      @name : String = NAME
+    ); end
     
     def start : Nil
       target = existing_target
       command = "exec tail -f -n +1 -- #{shell_quote(@path)}"
       args = target ? ["respawn-window", "-k", "-t", target, command] :
-        ["new-window", "-d", "-t", SESSION, "-n", NAME, command]
+        ["new-window", "-d", "-t", SESSION, "-n", @name, command]
       status = Process.run(@tmux_command, args,
         output: Process::Redirect::Close,
         error: Process::Redirect::Close)
-      unless status.success?
-        Log.warn { "Failed to start ISO build log window" }
-      end
+      Log.warn { "Failed to start #{@name} window" } unless status.success?
     rescue error
-      Log.warn { "Failed to start ISO build log window: #{error}" }
+      Log.warn { "Failed to start #{@name} window: #{error}" }
     end
     
     private def existing_target : String?
@@ -1378,7 +1460,7 @@ module Alpine
         "-F", "\#{window_id}|\#{window_name}"],
         output: output, error: Process::Redirect::Close)
       line = output.to_s.lines.find do |entry|
-        entry.chomp.split("|", 2).last? == NAME
+        entry.chomp.split("|", 2).last? == @name
       end
       line.try { |entry| "#{SESSION}:#{entry.chomp.split("|", 2).first}" }
     end
@@ -1441,18 +1523,44 @@ module Alpine
         &on_output : Symbol, String ->
       ) : Nil
         guest_config = transfer_config(config_path)
-        command = [
+        @guest_agent.execute_streaming(
+          build_command(guest_config), 3600.seconds, &on_output
+        )
+      end
+      
+      private def build_command(guest_config : String) : String
+        [
           install_builder_command,
           build_tools_command,
           "alpine.iso build #{shell_quote(guest_config)}",
         ].join("\n")
-        @guest_agent.execute_streaming(command, 3600.seconds, &on_output)
       end
     end
   
     module InstallBinary
       private def install_builder_command : String
         @binary_builder.command
+      end
+    end
+  
+    module StageOutput
+      def build_to_shared(
+        config_path : String,
+        &on_output : Symbol, String ->
+      ) : String
+        guest_config = transfer_config(config_path)
+        settings = Alpine::MKISOConfig.read(config_path)
+        relative = File.join("alpine", "mkiso", @run.id)
+        host_dir = File.join(@shared_path, relative)
+        Dir.mkdir_p(host_dir)
+        host_path = File.join(host_dir, "image.iso")
+        guest_path = File.join("/mnt/shared", relative, "image.iso")
+        command = [
+          build_command(guest_config),
+          settings.guest_copy_command(guest_path),
+        ].join("\n")
+        @guest_agent.execute_streaming(command, 3600.seconds, &on_output)
+        host_path
       end
     end
   
@@ -1477,6 +1585,7 @@ module Alpine
     include ConfigTransfer
     include InstallBinary
     include Execution
+    include StageOutput
     include BuilderTools
     
     def initialize(
@@ -1487,6 +1596,198 @@ module Alpine
     )
       @binary_builder = Alpine::BinaryBuilder.new(BINARY, @package_cache)
       Dir.mkdir_p(@shared_path)
+    end
+  end
+
+  class MKISOBuilder
+    module Copy
+      private def copy_iso(source, destination)
+        raise "Guest did not stage an ISO at #{source}" unless
+          File.file?(source) && File.size(source) > 0
+        Dir.mkdir_p(File.dirname(destination))
+        temporary = "#{destination}.tmp-#{Process.pid}"
+        File.copy(source, temporary)
+        File.rename(temporary, destination)
+        File.delete(source)
+      ensure
+        File.delete(temporary) if temporary && File.file?(temporary)
+      end
+    end
+  
+    module Execution
+      def run(
+        config_path : String,
+        destination : String,
+        &on_status : String ->
+      ) : Nil
+        log_path = File.join(@run.directory, "mkiso-build.log")
+        File.write(log_path, "[agent] mkiso started\n")
+        Alpine::ISOBuildWindow.new(log_path, "tmux", "mkiso-build").start
+        execute_build(config_path, destination, log_path, &on_status)
+      end
+      
+      private def execute_build(
+        config : String,
+        destination : String,
+        log_path : String,
+        &on_status : String ->
+      ) : Nil
+        File.open(log_path, "a") do |log|
+          on_status.call("Validating ISO configuration in guest...")
+          @provisioner.validate(config) { |s, c| write_output(log, s, c) }
+          on_status.call("Building ISO in Alpine guest...")
+          stage = @provisioner.build_to_shared(config) do |s, c|
+            write_output(log, s, c)
+          end
+          on_status.call("Copying ISO to host...")
+          copy_iso(stage, destination)
+          log.puts("[agent] ISO saved to #{destination}")
+        end
+        on_status.call("ISO saved: #{destination}")
+      rescue error
+        File.open(log_path, "a") { |log| log.puts("[agent] Failed: #{error}") }
+        raise error
+      end
+    end
+  
+    module Log
+      private def write_output(log, stream, chunk)
+        log << "[#{stream}] " << chunk
+        log.flush
+      end
+    end
+  
+    @run : Run
+    @provisioner : ISOProvisioner
+    
+    include Execution
+    include Copy
+    include Log
+    
+    def initialize(@run : Run, @provisioner : ISOProvisioner)
+    end
+  end
+
+  class MKISOConfig
+    module DefaultConfig
+      TEXT = <<-YAML
+      alpine:
+        arch: x86_64
+        branch: v3.25
+        mirror: https://dl-cdn.alpinelinux.org/alpine
+        packages:
+          - qemu-guest-agent
+          - qemu-guest-agent-openrc
+        services:
+          default:
+            - qemu-guest-agent
+        modules:
+          - virtio_console
+      
+      iso:
+        tag: v3.25.1
+        output_dir: ~/Downloads/ISOs
+        filename: alpine-virt-qga-v3.25.1-x86_64.iso
+        profile: virt
+        hostname: alpine
+        aports_repository: https://gitlab.alpinelinux.org/alpine/aports.git
+        aports_branch: 3.25-stable
+        checksum: true
+      
+      state_dir: ~/.local/state/alpine.iso/runs
+      YAML
+    end
+  
+    module GuestCopy
+      def guest_copy_command(destination : String) : String
+        [
+          "output_dir=#{shell_quote(@output_dir)}",
+          "case \"$output_dir\" in",
+          "  '~') output_dir=\"$HOME\" ;;",
+          "  '~/'*) output_dir=\"$HOME/${output_dir#??}\" ;;",
+          "  /*) ;;",
+          "  *) output_dir=\"$PWD/$output_dir\" ;;",
+          "esac",
+          "source=\"$output_dir/#{@filename}\"",
+          "test -s \"$source\"",
+          "cp -f \"$source\" #{shell_quote(destination)}",
+        ].join("\n")
+      end
+      
+      private def shell_quote(value : String) : String
+        "'" + value.gsub("'", "'\\''") + "'"
+      end
+    end
+  
+    module HostPath
+      def host_output_path(
+        destination : String? = nil,
+        shared_path : String? = nil
+      ) : String
+        if path = destination
+          expanded = expand_host_path(path)
+          is_directory = path.ends_with?("/") || Dir.exists?(expanded)
+          is_directory ||= File.extname(expanded).downcase != ".iso"
+          return File.join(expanded, @filename) if is_directory
+          return expanded
+        end
+        directory = expand_host_path(@output_dir)
+        directory = map_shared_path(directory, shared_path)
+        File.join(directory, @filename)
+      end
+      
+      private def map_shared_path(path, shared_path)
+        return path unless shared = shared_path
+        return shared if path == "/mnt/shared"
+        prefix = "/mnt/shared/"
+        return path unless path.starts_with?(prefix)
+        File.join(shared, path[prefix.size..])
+      end
+      
+      private def expand_host_path(path : String) : String
+        home = ENV.fetch("HOME", Dir.current)
+        value = if path == "~"
+          home
+        elsif path.starts_with?("~/")
+          File.join(home, path[2..])
+        else
+          path
+        end
+        File.expand_path(value)
+      end
+    end
+  
+    module Read
+      def read(path : String) : MKISOConfig
+        root = YAML.parse(File.read(path)).as_h
+        iso = root["iso"]?.try(&.as_h)
+        output = iso.try { |v| v["output_dir"]?.try(&.as_s) }
+        filename = iso.try { |v| v["filename"]?.try(&.as_s) }
+        new(output || DEFAULT_OUTPUT_DIR, filename || DEFAULT_FILENAME)
+      end
+    end
+  
+    DEFAULT_OUTPUT_DIR = "~/Downloads/ISOs"
+    DEFAULT_FILENAME = "alpine-custom.iso"
+    DEFAULT_CONFIG = DefaultConfig::TEXT
+    @output_dir : String
+    @filename : String
+    
+    getter output_dir : String
+    getter filename : String
+    
+    include HostPath
+    include GuestCopy
+    extend Read
+    
+    def initialize(@output_dir : String, @filename : String)
+      validate!
+    end
+    
+    private def validate! : Nil
+      raise "ISO output directory is empty" if @output_dir.strip.empty?
+      valid = @filename.matches?(/\A[A-Za-z0-9][A-Za-z0-9_.-]*\.iso\z/)
+      raise "Invalid ISO filename: #{@filename}" unless valid
     end
   end
 
