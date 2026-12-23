@@ -7,7 +7,7 @@ describe Alpine::BinaryBuilder do
     command = Alpine::BinaryBuilder.new(binary, nil).command
 
     binary.revision.should eq(
-      "5553d9f761b451487f623d803f670cf5e42cee34"
+      "d75c3d74055839da6658d328190bf6cfc1240ea4"
     )
     command.should contain("git -C \"$work\" fetch --depth 1")
     command.should contain("crystal build 'src/bin/alpine.iso.cr'")
