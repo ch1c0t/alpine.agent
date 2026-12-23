@@ -19,6 +19,7 @@ BINARY = Alpine::Binary.new(
 include ConfigTransfer
 include InstallBinary
 include Execution
+include StageOutput
 include BuilderTools
 
 def initialize(
