@@ -9,10 +9,10 @@ def build_to_shared(
   Dir.mkdir_p(host_dir)
   host_path = File.join(host_dir, "image.iso")
   guest_path = File.join("/mnt/shared", relative, "image.iso")
-  command = [
-    build_command(guest_config),
-    settings.guest_copy_command(guest_path),
-  ].join("\n")
+  guest_log = File.join("/mnt/shared", relative, "build.log")
+  command = build_to_shared_command(
+    guest_config, guest_path, guest_log, settings
+  )
   @guest_agent.execute_streaming(command, 3600.seconds, &on_output)
   host_path
 end

@@ -185,7 +185,9 @@ ISO filename.
 mkiso starts the host REPL session before provisioning or building begins.
 It leaves the invoking pane focused. Concise stage updates appear there,
 while detailed stdout, stderr, and agent events stream into the detached mkiso-build
-window in the alpine tmux session.
+window in the alpine tmux session. The guest build log is retained in the
+shared run directory at `alpine/mkiso/<run-id>/build.log`; on failure, its
+last 80 lines are included in the window output.
 
 The default configuration is also available as
 examples/alpine-virt-qga.yml.
