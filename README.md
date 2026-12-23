@@ -212,9 +212,9 @@ The custom ISO includes `font-terminus` and `kbd`, sets
 Terminus font during boot, before the login prompt. The bootloader and early
 kernel messages may still use their own earlier font.
 
-For stock ISOs such as `alpine-virt-3.25.1-x86_64.iso`, the agent checks for
-that boot-time configuration after QEMU Guest Agent connects. If it is absent,
-the agent refreshes APK indexes when either font package is missing, installs
+For stock ISOs such as `alpine-virt-3.25.1-x86_64.iso`, the agent checks
+for that boot-time configuration after QEMU Guest Agent connects. If absent,
+it refreshes APK indexes when either package is missing, installs
 `font-terminus` and `kbd`, and runs `setfont` for the current boot.
 
 The agent installs the pinned `alpine.iso` executable inside the guest. It
