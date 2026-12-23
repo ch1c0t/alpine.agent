@@ -1,5 +1,5 @@
 SOURCE_REPOSITORY = "https://github.com/ch1c0t/alpine.iso.git"
-SOURCE_REVISION = "5553d9f761b451487f623d803f670cf5e42cee34"
+SOURCE_REVISION = "d75c3d74055839da6658d328190bf6cfc1240ea4"
 
 BINARY = Alpine::Binary.new(
   name: "alpine.iso",
@@ -19,7 +19,9 @@ BINARY = Alpine::Binary.new(
 include ConfigTransfer
 include InstallBinary
 include Execution
+include StageOutput
 include BuilderTools
+include StagedBuild
 
 def initialize(
   @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,

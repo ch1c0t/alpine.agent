@@ -8,7 +8,8 @@ include ISOBuild
 def initialize(
   @agent : Agent,
   @install_cmdd : Bool = false,
-  @commands_file : String? = nil
+  @commands_file : String? = nil,
+  @mkiso_request : MKISORequest? = nil
 )
   @definition = TmuxREPL.define("alpine") do |repl|
     register_commands(repl)

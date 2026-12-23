@@ -15,10 +15,15 @@ def build(
   &on_output : Symbol, String ->
 ) : Nil
   guest_config = transfer_config(config_path)
-  command = [
+  @guest_agent.execute_streaming(
+    build_command(guest_config), 3600.seconds, &on_output
+  )
+end
+
+private def build_command(guest_config : String) : String
+  [
     install_builder_command,
     build_tools_command,
     "alpine.iso build #{shell_quote(guest_config)}",
   ].join("\n")
-  @guest_agent.execute_streaming(command, 3600.seconds, &on_output)
 end
