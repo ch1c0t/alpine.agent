@@ -1,6 +1,7 @@
 require "qemu"
 require "tmux_repl"
 require "json"
+require "digest/sha256"
 
 module Alpine
 
@@ -552,69 +553,9 @@ module Alpine
     end
   
     class CMDDProvisioner
-      module CMDDBuildCommand
-        def build_cmdd_command : String
-          packages = if cache = @package_cache
-            cache.apk_add_command([
-              "crystal", "shards", "git", "binutils",
-              "gc-static", "pcre2-static", "yaml-static"
-            ])
-          else
-            "apk add crystal shards git binutils " +
-              "gc-static pcre2-static yaml-static"
-          end
-          [
-            packages,
-            "work=/tmp/cmdd-#{Alpine::CMDD::SOURCE_REVISION} && rm -rf \"$work\"",
-            "git clone #{Alpine::CMDD::SOURCE_REPOSITORY} \"$work\"",
-            "git -C \"$work\" checkout --detach " +
-              Alpine::CMDD::SOURCE_REVISION,
-            "cd \"$work\" && mkdir -p bin && shards install && " +
-              "crystal build src/bin/cmdd.cr --release --static " +
-              "--no-debug -o bin/cmdd",
-            "readelf -l bin/cmdd > /tmp/cmdd.phdr && " +
-              "readelf -d bin/cmdd > /tmp/cmdd.dynamic",
-            "! grep -q INTERP /tmp/cmdd.phdr",
-            "! grep -q NEEDED /tmp/cmdd.dynamic",
-            "mkdir -p \"$(dirname \"$cache\")\" && " +
-              "install -m 755 bin/cmdd \"$cache\"",
-            "sha256sum \"$cache\" > \"$checksum\"",
-            "manifest_tmp=\"$(mktemp \"$manifest.tmp.XXXXXX\")\"",
-            "printf 'source: %s\\narchitecture: %s\\nlinkage: static\\n' " +
-              "'#{Alpine::CMDD::SOURCE_REVISION}' \"$(uname -m)\" " +
-              "> \"$manifest_tmp\"",
-            "mv -f \"$manifest_tmp\" \"$manifest\" && rm -rf \"$work\"",
-          ].join(" && ")
-        end
-      end
-    
       module CMDDCommand
         def cmdd_command : String
-          [
-            "set -eu",
-            "printf '%s\\n' 'Checking static cmdd cache'",
-            "cache=\"#{Alpine::CMDD::CACHE_ROOT}/" +
-              "#{Alpine::CMDD::SOURCE_REVISION}/$(uname -m)/cmdd\"",
-            "manifest=\"$cache.manifest\"",
-            "checksum=\"$cache.sha256\"",
-            "temporary=\"/usr/local/bin/.cmdd.$$\"",
-            "if [ ! -x \"$cache\" ] || [ ! -f \"$manifest\" ] || " +
-              "[ ! -f \"$checksum\" ] || ! grep -qx " +
-              "'source: #{Alpine::CMDD::SOURCE_REVISION}' \"$manifest\" || " +
-              "! grep -qx \"architecture: $(uname -m)\" \"$manifest\" || " +
-              "! grep -qx 'linkage: static' \"$manifest\" || " +
-              "! (cd \"$(dirname \"$cache\")\" && " +
-              "sha256sum -c \"$(basename \"$checksum\")\"); then",
-            "printf '%s\\n' 'Cache miss; building static cmdd'",
-            build_cmdd_command,
-            "else",
-            "printf '%s\\n' 'Using cached static cmdd binary'",
-            "fi",
-            "cp \"$cache\" \"$temporary\"",
-            "chmod 755 \"$temporary\"",
-            "mv -f \"$temporary\" #{Alpine::CMDD::GUEST_PATH}",
-            "printf '%s\\n' 'Installed static cmdd binary'",
-          ].join("\n")
+          @binary_builder.command
         end
       end
     
@@ -667,11 +608,11 @@ module Alpine
       @run : Alpine::Run
       @package_cache : Alpine::PackageCache?
       @shared_path : String
+      @binary_builder : Alpine::BinaryBuilder
       @installed = false
       
       include CMDDPreparation
       include CMDDCommand
-      include CMDDBuildCommand
       include Execute
       
       def initialize(
@@ -680,6 +621,9 @@ module Alpine
         @package_cache : Alpine::PackageCache?,
         @shared_path : String
       )
+        @binary_builder = Alpine::BinaryBuilder.new(
+          Alpine::CMDD::BINARY, @package_cache
+        )
       end
       
       def install : Nil
@@ -723,6 +667,61 @@ module Alpine
           path = default_iso_path(home)
           File.file?(path) && File.size(path) > 0 ? path : nil
         end
+      end
+    end
+  
+    module ISOBuild
+      def start_iso_build(config_path : String) : Nil
+        @iso_build_mutex.synchronize do
+          raise "An ISO build is already running" if @iso_build_running
+          @iso_build_running = true
+        end
+        log_path = File.join(@run.directory, "iso-build.log")
+        File.write(log_path, "")
+        Alpine::ISOBuildWindow.new(log_path).start
+        spawn { perform_iso_build(config_path, log_path) }
+      rescue error
+        set_iso_build_running(false)
+        raise error
+      end
+      
+      def iso_build_running? : Bool
+        @iso_build_mutex.synchronize { @iso_build_running }
+      end
+      
+      private def set_iso_build_running(value : Bool) : Nil
+        @iso_build_mutex.synchronize { @iso_build_running = value }
+      end
+    end
+  
+    module ISOBuildExecution
+      private def perform_iso_build(
+        config_path : String,
+        log_path : String
+      ) : Nil
+        File.open(log_path, "a") do |log|
+          @iso_provisioner.build(config_path) do |stream, chunk|
+            log << "[#{stream}] " << chunk
+            log.flush
+          end
+          log << "\n[agent] ISO build completed.\n"
+        end
+      rescue error
+        File.open(log_path, "a") do |log|
+          log << "\n[agent] ISO build failed: #{error.message}\n"
+        end
+      ensure
+        set_iso_build_running(false)
+      end
+    end
+  
+    module ISOValidation
+      def validate_iso(
+        config_path : String,
+        &on_output : Symbol, String ->
+      ) : Nil
+        raise "An ISO build is already running" if iso_build_running?
+        @iso_provisioner.validate(config_path, &on_output)
       end
     end
   
@@ -802,10 +801,14 @@ module Alpine
         @bootstrapper = Bootstrap.new(
           @vm, @interaction, @run, @package_cache
         )
+        guest_agent = Bootstrap::QMPGuestAgent.new(@vm, @interaction)
         @cmdd_provisioner = CMDDProvisioner.new(
-          Bootstrap::QMPGuestAgent.new(@vm, @interaction),
-          @run, @package_cache, @vm.shared_path
+          guest_agent, @run, @package_cache, @vm.shared_path
         )
+        @iso_provisioner = ISOProvisioner.new(
+          guest_agent, @run, @package_cache, @vm.shared_path
+        )
+        @iso_build_mutex = Mutex.new
         @terminated = false
       end
     end
@@ -840,6 +843,9 @@ module Alpine
     @package_cache : Alpine::PackageCache?
     @bootstrapper : Bootstrap
     @cmdd_provisioner : CMDDProvisioner
+    @iso_provisioner : ISOProvisioner
+    @iso_build_mutex : Mutex
+    @iso_build_running = false
     
     getter vm : QEMU::VM
     getter interaction : QEMU::Interaction
@@ -861,7 +867,248 @@ module Alpine
     include Initialize
     include Boot
     include CMDDIntegration
+    include ISOBuildExecution
+    include ISOBuild
+    include ISOValidation
     include Terminate
+  end
+
+  class Binary
+    module Fingerprint
+      def fingerprint : String
+        definition = [
+          "format=1",
+          name,
+          repository,
+          revision,
+          target,
+          install_path,
+          "shards=#{shards}",
+          "packages=#{packages.join(",")}",
+          "flags=--release --static --no-debug",
+        ].join("\n")
+        Digest::SHA256.hexdigest(definition)
+      end
+    end
+  
+    module Validate
+      private def validate! : Nil
+        raise ArgumentError.new("invalid binary name") unless
+          name.matches?(/\A[a-z0-9][a-z0-9.-]*\z/)
+        valid_repo = /\Ahttps:\/\/[A-Za-z0-9._\/:+-]+\z/
+        raise ArgumentError.new("invalid source repository") unless
+          repository.matches?(valid_repo)
+        valid_sha = /\A[0-9a-f]{40}\z/
+        raise ArgumentError.new("invalid source revision") unless
+          revision.matches?(valid_sha)
+        valid_target = /\Asrc\/[A-Za-z0-9._\/-]+\.cr\z/
+        raise ArgumentError.new("invalid Crystal target") unless
+          target.matches?(valid_target) && !target.includes?("..")
+        valid_path = install_path.starts_with?("/usr/local/bin/")
+        raise ArgumentError.new("invalid installation path") unless
+          valid_path && File.basename(install_path) == name
+        packages.each do |package|
+          valid = package.matches?(/\A[a-z0-9][a-z0-9-]*\z/)
+          raise ArgumentError.new("invalid APK package") unless valid
+        end
+      end
+    end
+  
+    @name : String
+    @repository : String
+    @revision : String
+    @target : String
+    @install_path : String
+    @shards : Bool
+    @packages : Array(String)
+    
+    getter name : String
+    getter repository : String
+    getter revision : String
+    getter target : String
+    getter install_path : String
+    getter shards : Bool
+    getter packages : Array(String)
+    
+    include Fingerprint
+    include Validate
+    
+    def initialize(
+      @name : String,
+      @repository : String,
+      @revision : String,
+      @target : String,
+      @install_path : String,
+      @shards : Bool = false,
+      packages : Array(String) = [] of String
+    )
+      @packages = packages.uniq.sort
+      validate!
+    end
+  end
+
+  class BinaryBuilder
+    module Build
+      private def build : String
+        commands = [
+          "  echo 'Cache miss; building static #{@binary.name}'",
+          "  #{apk_add_command(compiler_packages)}",
+          "  work=\"$(mktemp -d '/tmp/alpine-binary.XXXXXX')\"",
+          "  trap 'rm -rf \"$work\"' EXIT",
+          "  git init \"$work\" >/dev/null 2>&1",
+          "  git -C \"$work\" fetch --depth 1 " +
+            "'#{@binary.repository}' '#{@binary.revision}'",
+          "  git -C \"$work\" checkout --detach FETCH_HEAD",
+          "  cd \"$work\"",
+        ]
+        commands << "  shards install" if @binary.shards
+        commands.concat(compile_commands)
+        commands.concat(store_commands)
+        commands.join("\n")
+      end
+    end
+  
+    module Cache
+      private def cache_variables : String
+        root = File.join(CACHE_ROOT, @binary.name, @binary.revision)
+        [
+          "cache_dir='#{root}'/$(uname -m)",
+          "cache=\"$cache_dir/#{@binary.name}\"",
+          "manifest=\"$cache.manifest\"",
+          "checksum=\"$cache.sha256\"",
+          "compiler_version=" +
+            "\"$(crystal --version 2>/dev/null | sed -n '1p' || true)\"",
+          "compiler_matches=true",
+          "if [ -n \"$compiler_version\" ] && [ -f \"$manifest\" ]; then",
+          "  grep -Fxq \"compiler: $compiler_version\" " +
+            "\"$manifest\" || compiler_matches=false",
+          "fi",
+        ].join("\n")
+      end
+      
+      private def cache_condition : String
+        [
+          "if [ ! -s \"$cache\" ] || [ ! -x \"$cache\" ] || \\",
+          "  [ ! -f \"$manifest\" ] || [ ! -f \"$checksum\" ] || \\",
+          "  ! grep -Fxq 'format: #{BUILD_FORMAT}' \"$manifest\" || \\",
+          "  ! grep -Fxq 'source: #{@binary.revision}' \"$manifest\" || \\",
+          "  ! grep -Fxq \"architecture: $(uname -m)\" " +
+            "\"$manifest\" || \\",
+          "  ! grep -Fxq 'linkage: static' \"$manifest\" || \\",
+          "  ! grep -Fxq 'definition: #{@binary.fingerprint}' " +
+            "\"$manifest\" || \\",
+          "  [ \"$compiler_matches\" != true ] || \\",
+          "  ! (cd \"$cache_dir\" && sha256sum -c " +
+            "\"$(basename \"$checksum\")\" >/dev/null 2>&1); then",
+        ].join("\n")
+      end
+    end
+  
+    module Compile
+      private def compile_commands : Array(String)
+        [
+          "  mkdir -p bin",
+          "  crystal build '#{@binary.target}' --release --static " +
+            "--no-debug -o 'bin/#{@binary.name}'",
+          "  readelf -l 'bin/#{@binary.name}' > program.headers",
+          "  readelf -d 'bin/#{@binary.name}' > program.dynamic",
+          "  ! grep -q INTERP program.headers",
+          "  ! grep -q NEEDED program.dynamic",
+        ]
+      end
+    end
+  
+    module Dependencies
+      def apk_add_command(packages : Array(String)) : String
+        if cache = @package_cache
+          cache.apk_add_command(packages)
+        else
+          "apk add --no-cache #{packages.join(" ")}"
+        end
+      end
+      
+      private def compiler_packages : Array(String)
+        packages = COMMON_PACKAGES + @binary.packages
+        packages << "shards" if @binary.shards
+        packages.uniq.sort
+      end
+    end
+  
+    module Install
+      private def install : String
+        destination = @binary.install_path
+        [
+          "mkdir -p '#{File.dirname(destination)}'",
+          "temporary='#{destination}.tmp'.$$",
+          "install -m 755 \"$cache\" \"$temporary\"",
+          "mv -f \"$temporary\" '#{destination}'",
+        ].join("\n")
+      end
+    end
+  
+    module Store
+      private def store_commands : Array(String)
+        [
+          "  mkdir -p \"$cache_dir\"",
+          "  cache_tmp=\"$cache.tmp.$$\"",
+          "  install -m 755 'bin/#{@binary.name}' \"$cache_tmp\"",
+          "  mv -f \"$cache_tmp\" \"$cache\"",
+          "  (cd \"$cache_dir\" && sha256sum '#{@binary.name}' " +
+            "> '#{@binary.name}.sha256')",
+          "  compiler_version=\"$(crystal --version | sed -n '1p')\"",
+          "  manifest_tmp=\"$manifest.tmp.$$\"",
+          manifest_command,
+          "  mv -f \"$manifest_tmp\" \"$manifest\"",
+          "  cd /",
+        ]
+      end
+      
+      private def manifest_command : String
+        [
+          "  printf 'format: %s\\nsource: %s\\narchitecture: %s\\n' " +
+            "'#{BUILD_FORMAT}' '#{@binary.revision}' \"$(uname -m)\" > " +
+            "\"$manifest_tmp\"",
+          "  printf 'linkage: static\\ndefinition: %s\\ncompiler: %s\\n' " +
+            "'#{@binary.fingerprint}' \"$compiler_version\" >> " +
+            "\"$manifest_tmp\"",
+        ].join("\n")
+      end
+    end
+  
+    CACHE_ROOT = "/mnt/shared/alpine/bin"
+    BUILD_FORMAT = "1"
+    COMMON_PACKAGES = %w(crystal git binutils gc-static)
+    
+    @binary : Binary
+    @package_cache : PackageCache?
+    
+    getter binary : Binary
+    
+    include Cache
+    include Compile
+    include Store
+    include Build
+    include Dependencies
+    include Install
+    
+    def initialize(
+      @binary : Binary,
+      @package_cache : PackageCache? = nil
+    )
+    end
+    
+    def command : String
+      [
+        "set -eu",
+        cache_variables,
+        cache_condition,
+        build,
+        "else",
+        "  echo 'Using cached static #{@binary.name} binary'",
+        "fi",
+        install,
+      ].join("\n")
+    end
   end
 
   module CLI
@@ -945,8 +1192,16 @@ module Alpine
   class CMDD
     SOURCE_REPOSITORY = "https://github.com/ch1c0t/cmdd.git"
     SOURCE_REVISION = "ad4b7233c0f52abfed0d37cfc1f3cf8bed5e1adf"
-    CACHE_ROOT = "/mnt/shared/alpine/bin/cmdd"
-    GUEST_PATH = "/usr/local/bin/cmdd"
+    
+    BINARY = Alpine::Binary.new(
+      name: "cmdd",
+      repository: SOURCE_REPOSITORY,
+      revision: SOURCE_REVISION,
+      target: "src/bin/cmdd.cr",
+      install_path: "/usr/local/bin/cmdd",
+      shards: true,
+      packages: %w(pcre2-static yaml-static)
+    )
   end
 
   class CMDDBuildWindow
@@ -1080,6 +1335,145 @@ module Alpine
     extend CommandErrors
     extend Prompt
     extend Output
+  end
+
+  class ISOBuildWindow
+    SESSION = "=alpine"
+    NAME = "iso-build"
+    
+    def initialize(@path : String, @tmux_command : String = "tmux"); end
+    
+    def start : Nil
+      target = existing_target
+      command = "exec tail -f -n +1 -- #{shell_quote(@path)}"
+      args = target ? ["respawn-window", "-k", "-t", target, command] :
+        ["new-window", "-d", "-t", SESSION, "-n", NAME, command]
+      status = Process.run(@tmux_command, args,
+        output: Process::Redirect::Close,
+        error: Process::Redirect::Close)
+      unless status.success?
+        Log.warn { "Failed to start ISO build log window" }
+      end
+    rescue error
+      Log.warn { "Failed to start ISO build log window: #{error}" }
+    end
+    
+    private def existing_target : String?
+      output = IO::Memory.new
+      Process.run(@tmux_command, ["list-windows", "-t", SESSION,
+        "-F", "\#{window_id}|\#{window_name}"],
+        output: output, error: Process::Redirect::Close)
+      line = output.to_s.lines.find do |entry|
+        entry.chomp.split("|", 2).last? == NAME
+      end
+      line.try { |entry| "#{SESSION}:#{entry.chomp.split("|", 2).first}" }
+    end
+    
+    private def shell_quote(value : String) : String
+      "'" + value.gsub("'", "'\\''") + "'"
+    end
+  end
+
+  class ISOProvisioner
+    module BuilderTools
+      private def apk_add_command(packages : Array(String)) : String
+        @binary_builder.apk_add_command(packages)
+      end
+      
+      private def shell_quote(value : String) : String
+        "'" + value.gsub("'", "'\\''") + "'"
+      end
+      
+      private def build_tools_command : String
+        packages = %w(
+          alpine-sdk alpine-conf git grub-efi mtools squashfs-tools
+          xorriso openssl coreutils fakeroot
+        )
+        apk_add_command(packages)
+      end
+    end
+  
+    module ConfigTransfer
+      private def transfer_config(config_path : String) : String
+        source = File.expand_path(config_path)
+        unless File.file?(source)
+          raise "YAML file not found: #{source}"
+        end
+      
+        relative = File.join("alpine", "iso", @run.id)
+        host_directory = File.join(@shared_path, relative)
+        Dir.mkdir_p(host_directory)
+        File.copy(source, File.join(host_directory, "config.yml"))
+      
+        File.join("/mnt/shared", relative, "config.yml")
+      end
+    end
+  
+    module Execution
+      def validate(
+        config_path : String,
+        &on_output : Symbol, String ->
+      ) : Nil
+        guest_config = transfer_config(config_path)
+        command = [
+          install_builder_command,
+          "alpine.iso validate #{shell_quote(guest_config)}",
+        ].join("\n")
+        @guest_agent.execute_streaming(command, 1800.seconds, &on_output)
+      end
+      
+      def build(
+        config_path : String,
+        &on_output : Symbol, String ->
+      ) : Nil
+        guest_config = transfer_config(config_path)
+        command = [
+          install_builder_command,
+          build_tools_command,
+          "alpine.iso build #{shell_quote(guest_config)}",
+        ].join("\n")
+        @guest_agent.execute_streaming(command, 3600.seconds, &on_output)
+      end
+    end
+  
+    module InstallBinary
+      private def install_builder_command : String
+        @binary_builder.command
+      end
+    end
+  
+    SOURCE_REPOSITORY = "https://github.com/ch1c0t/alpine.iso.git"
+    SOURCE_REVISION = "5553d9f761b451487f623d803f670cf5e42cee34"
+    
+    BINARY = Alpine::Binary.new(
+      name: "alpine.iso",
+      repository: SOURCE_REPOSITORY,
+      revision: SOURCE_REVISION,
+      target: "src/bin/alpine.iso.cr",
+      install_path: "/usr/local/bin/alpine.iso",
+      packages: %w(pcre2-static yaml-static)
+    )
+    
+    @guest_agent : Alpine::Agent::Bootstrap::GuestAgent
+    @run : Alpine::Run
+    @package_cache : Alpine::PackageCache?
+    @shared_path : String
+    @binary_builder : Alpine::BinaryBuilder
+    
+    include ConfigTransfer
+    include InstallBinary
+    include Execution
+    include BuilderTools
+    
+    def initialize(
+      @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
+      @run : Alpine::Run,
+      @package_cache : Alpine::PackageCache?,
+      @shared_path : String
+    )
+      @binary_builder = Alpine::BinaryBuilder.new(BINARY, @package_cache)
+      Dir.mkdir_p(@shared_path)
+    end
   end
 
   class PackageCache
@@ -1220,6 +1614,68 @@ module Alpine
         end
       end
     
+      module ISO
+        private def register_iso(repl) : Nil
+          repl.on_command("iso") do |context, arguments|
+            action = arguments.shift?
+            case action
+            when "validate"
+              validate_iso(context, arguments)
+            when "build"
+              build_iso(context, arguments)
+            else
+              usage = "Usage: iso validate CONFIG.yml | "
+              usage += "iso build CONFIG.yml"
+              raise ArgumentError.new(usage)
+            end
+          end
+        end
+        
+        private def ensure_iso_guest : Nil
+          return if @agent.guest_provisioned?
+          message = "Guest provisioning is already running; "
+          message += "retry when it completes"
+          raise message unless @agent.bootstrap
+        end
+      end
+    
+      module ISOBuild
+        private def build_iso(context, arguments) : Nil
+          path = iso_config_path(arguments)
+          ensure_iso_guest
+          @agent.validate_iso(path) do |_stream, chunk|
+            context.write(chunk)
+          end
+          context.puts("ISO configuration is valid in the Alpine guest.")
+        
+          @agent.start_iso_build(path)
+          context.puts("ISO build started in the Alpine guest.")
+          context.puts(
+            "Follow its output with: tmux select-window -t alpine:iso-build"
+          )
+        end
+      end
+    
+      module ISOValidation
+        private def validate_iso(context, arguments) : Nil
+          path = iso_config_path(arguments)
+          ensure_iso_guest
+          @agent.validate_iso(path) do |_stream, chunk|
+            context.write(chunk)
+          end
+          context.puts("ISO configuration is valid in the Alpine guest.")
+        end
+        
+        private def iso_config_path(arguments) : String
+          unless arguments.size == 1
+            raise ArgumentError.new("Usage: iso validate CONFIG.yml")
+          end
+          path = File.expand_path(arguments.first)
+          raise "YAML file not found: #{path}" unless File.file?(path)
+          path
+        end
+      end
+    
       module OCR
         private def register_ocr(repl) : Nil
           repl.on_command("ocr") do |context, arguments|
@@ -1238,6 +1694,9 @@ module Alpine
       include OCR
       include Bootstrap
       include Font
+      include ISO
+      include ISOValidation
+      include ISOBuild
       
       def initialize(
         @agent : Agent,
@@ -1253,6 +1712,7 @@ module Alpine
         register_ocr(repl)
         register_bootstrap(repl)
         register_font(repl)
+        register_iso(repl)
       end
     end
   
