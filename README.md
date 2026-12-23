@@ -163,18 +163,32 @@ still installed on each boot, while its package archive and dependencies can be
 reused. Persistence of the guest's installed state through Alpine LBU or a
 custom ISO is not configured yet.
 
-The REPL also exposes the YAML-driven ISO builder when
-\`alpine.vm.image\` is installed and available on PATH:
+The REPL also exposes guest-side Alpine ISO building:
 
-- \`iso validate CONFIG.yml\` — validate an ISO build configuration without
-  starting a build.
-- \`iso build CONFIG.yml\` — start the build in a detached \`iso-build\` tmux
-  window. The window streams the builder's log and leaves the REPL responsive.
+- `iso validate CONFIG.yml` — transfer and validate a configuration inside
+  the running Alpine guest.
+- `iso build CONFIG.yml` — build an ISO natively inside the guest, streaming
+  output to the detached `iso-build` tmux window.
 
-The ISO configuration and build implementation belong to
-[ch1c0t/alpine.vm.image](https://github.com/ch1c0t/alpine.vm.image).
-See its \`examples/alpine-virt-qga.yml\` for an Alpine 3.25 Virt ISO with
-QEMU Guest Agent installed and enabled at boot.
+The agent installs the pinned `alpine.iso` executable inside the guest. It
+builds a statically linked binary there and caches it in the shared directory
+by source revision and guest architecture. The ISO itself is built with
+Alpine's native `mkimage.sh`; Docker is not used. Native build prerequisites
+are installed in the guest through APK, using the existing shared APK cache.
+
+The guest's root filesystem is diskless, so configure the ISO output and
+builder state under the shared mount to retain them after the VM stops. For
+example:
+
+~~~yaml
+iso:
+  output_dir: /mnt/shared/alpine/iso/output
+
+state_dir: /mnt/shared/alpine/iso/runs
+~~~
+
+See [ch1c0t/alpine.iso](https://github.com/ch1c0t/alpine.iso) for the
+configuration schema and additional options.
 
 The REPL provides:
 

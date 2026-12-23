@@ -1,16 +1,10 @@
 private def validate_iso(context, arguments) : Nil
   path = iso_config_path(arguments)
-  output = IO::Memory.new
-  error = IO::Memory.new
-  status = Process.run(
-    "alpine.vm.image", ["validate", path],
-    output: output, error: error
-  )
-  unless status.success?
-    message = error.to_s.strip
-    raise message.empty? ? "ISO configuration validation failed" : message
+  ensure_iso_guest
+  @agent.validate_iso(path) do |_stream, chunk|
+    context.write(chunk)
   end
-  context.write(output.to_s)
+  context.puts("ISO configuration is valid in the Alpine guest.")
 end
 
 private def iso_config_path(arguments) : String

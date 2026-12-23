@@ -22,9 +22,9 @@ YAML command file:
 
 REPL:
   iso validate CONFIG.yml
-    Validate a YAML-driven Alpine ISO build configuration.
+    Transfer and validate the ISO configuration inside the Alpine guest.
   iso build CONFIG.yml
-    Start a build in the detached iso-build tmux window.
+    Build an ISO in the Alpine guest; follow output in the iso-build window.
   ALPINE_AGENT_REPL_FOCUS=true|false (default: true)
     true  Switch the current Tmux client to the REPL.
     false Keep the client in the boot pane; switch with:

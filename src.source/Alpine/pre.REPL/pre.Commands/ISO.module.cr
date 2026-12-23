@@ -13,3 +13,9 @@ private def register_iso(repl) : Nil
     end
   end
 end
+
+private def ensure_iso_guest : Nil
+  return if @agent.guest_provisioned?
+  raise "Guest provisioning is already running; retry when it completes" unless
+    @agent.bootstrap
+end

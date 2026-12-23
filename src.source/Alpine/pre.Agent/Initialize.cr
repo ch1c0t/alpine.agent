@@ -21,9 +21,13 @@ def initialize
   @bootstrapper = Bootstrap.new(
     @vm, @interaction, @run, @package_cache
   )
+  guest_agent = Bootstrap::QMPGuestAgent.new(@vm, @interaction)
   @cmdd_provisioner = CMDDProvisioner.new(
-    Bootstrap::QMPGuestAgent.new(@vm, @interaction),
-    @run, @package_cache, @vm.shared_path
+    guest_agent, @run, @package_cache, @vm.shared_path
   )
+  @iso_provisioner = ISOProvisioner.new(
+    guest_agent, @run, @package_cache, @vm.shared_path
+  )
+  @iso_build_mutex = Mutex.new
   @terminated = false
 end
