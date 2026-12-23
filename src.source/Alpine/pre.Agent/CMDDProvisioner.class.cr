@@ -2,11 +2,11 @@
 @run : Alpine::Run
 @package_cache : Alpine::PackageCache?
 @shared_path : String
+@binary_builder : Alpine::BinaryBuilder
 @installed = false
 
 include CMDDPreparation
 include CMDDCommand
-include CMDDBuildCommand
 include Execute
 
 def initialize(
@@ -15,6 +15,9 @@ def initialize(
   @package_cache : Alpine::PackageCache?,
   @shared_path : String
 )
+  @binary_builder = Alpine::BinaryBuilder.new(
+    Alpine::CMDD::BINARY, @package_cache
+  )
 end
 
 def install : Nil

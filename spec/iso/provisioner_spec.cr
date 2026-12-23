@@ -20,12 +20,15 @@ describe Alpine::ISOProvisioner do
 
       relative = File.join("alpine", "iso", run.id, "config.yml")
       File.read(File.join(shared, relative)).should eq(content)
-      expected = "alpine.iso validate '/mnt/shared/#{relative}'"
-      events.last.should contain(expected)
-      events.last.should contain("bundle exec bgem")
-      events.last.should contain("crystal build")
-      events.last.should contain("--static")
-      events.last.should contain(Alpine::ISOProvisioner::SOURCE_REVISION)
+      command = events.last
+      command.should contain("alpine.iso validate '/mnt/shared/#{relative}'")
+      command.should contain("git -C")
+      command.should contain("crystal build 'src/bin/alpine.iso.cr'")
+      command.should contain("--static --no-debug")
+      command.should contain(Alpine::ISOProvisioner::SOURCE_REVISION)
+      command.should_not contain("bundle")
+      command.should_not contain("ruby-bundler")
+      command.should_not contain("shards install")
       output.join.should contain("cmdd build output")
     end
   end
