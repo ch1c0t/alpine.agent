@@ -32,5 +32,6 @@ include Boot
 include CMDDIntegration
 include ISOBuildExecution
 include ISOBuild
+include MKISO
 include ISOValidation
 include Terminate

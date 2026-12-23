@@ -1,4 +1,5 @@
 qemu
 tmux_repl
 json
+yaml
 digest/sha256

@@ -15,5 +15,5 @@ end
 private def config_argument?(path : String) : Bool
   extension = File.extname(path).downcase
   return true if %w(.yml .yaml).includes?(extension)
-  !extension.eq(".iso") && File.file?(path)
+  extension != ".iso" && File.file?(path)
 end
