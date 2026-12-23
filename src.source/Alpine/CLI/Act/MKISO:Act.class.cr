@@ -15,10 +15,8 @@ def validate_arguments
 end
 
 protected def perform(agent : Alpine::Agent) : Nil
-  config_path, destination = resolve_paths(agent)
-  puts "Preparing Alpine guest..."
-  unless agent.guest_provisioned? || agent.bootstrap
-    raise "Alpine guest provisioning did not complete"
-  end
-  agent.mkiso(config_path, destination) { |status| puts status }
+  config, destination = resolve_paths(agent)
+  Log.info { "Alpine agent is running. Starting mkiso REPL." }
+  request = Alpine::MKISORequest.new(config, destination)
+  Alpine::REPL.new(agent, mkiso_request: request).run
 end

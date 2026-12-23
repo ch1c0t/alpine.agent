@@ -11,3 +11,7 @@ def focus? : Bool
     raise ArgumentError.new("#{message}; got #{value.inspect}")
   end
 end
+
+def focus_for(mkiso : Bool) : Bool
+  mkiso ? false : focus?
+end
