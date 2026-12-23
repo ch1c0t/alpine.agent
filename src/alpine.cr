@@ -1610,7 +1610,7 @@ module Alpine
     end
   
     SOURCE_REPOSITORY = "https://github.com/ch1c0t/alpine.iso.git"
-    SOURCE_REVISION = "0f1fcb8943ee229b91e6926b2504fccf63b9ac2b"
+    SOURCE_REVISION = "c259c9d36d2ec4c84c8d9002d0bf3e07c122e65b"
     
     BINARY = Alpine::Binary.new(
       name: "alpine.iso",
