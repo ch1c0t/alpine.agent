@@ -39,7 +39,8 @@ the ALPINE_AGENT_ISO environment variable, using an absolute path or a path
 relative to the current working directory:
 
 ~~~sh
-ALPINE_AGENT_ISO="$HOME/Downloads/ISOs/alpine-virt-3.24.2-x86_64.iso" ./bin/alpine.agent boot
+ALPINE_AGENT_ISO="$HOME/Downloads/ISOs/alpine-virt-3.24.2-x86_64.iso" \
+  ./bin/alpine.agent boot
 ~~~
 
 An explicitly configured path must refer to an existing, non-empty file;
@@ -86,7 +87,8 @@ Bootstrap has two stages, separated by one explicit handoff:
    installs, enables, and starts QEMU Guest Agent. When an APK cache is
    configured, the guest verifies that it is visible before installing QGA.
 2. **QEMU Guest Agent:** the host waits for the agent, verifies that commands
-   execute successfully, then installs `font-terminus` and `kbd`, and applies
+   execute successfully, checks for `font-terminus` and `kbd`
+   (included in the default ISO), installs them if absent, then applies
    the 24px Terminus font.
 
 The guest console is only the bootstrap transport. Once QEMU Guest Agent is
@@ -176,14 +178,16 @@ Run the synchronous host command:
 ~~~
 
 With no argument, mkiso uses the bundled Alpine Virt configuration
-that installs and enables QEMU Guest Agent. A YAML path uses that host
+that installs QEMU Guest Agent, `font-terminus`, and `kbd`. A YAML path uses that host
 configuration; its iso.output_dir and iso.filename determine the
 host destination. Any other path selects the destination ISO filename.
 An existing directory or a path ending in / receives the configured
 ISO filename.
 
 mkiso starts the host REPL session before provisioning or building begins.
-It leaves the invoking pane focused. Concise stage updates appear there,
+When launched outside tmux, it attaches to that REPL. From an existing
+tmux client, it leaves the invoking pane focused; switch with
+`tmux switch-client -t alpine`. Concise stage updates appear there,
 while detailed stdout, stderr, and agent events stream into the detached mkiso-build
 window in the alpine tmux session. The guest build log is retained in the
 shared run directory at `alpine/mkiso/<run-id>/build.log`; on failure, its

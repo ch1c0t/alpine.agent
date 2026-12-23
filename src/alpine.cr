@@ -394,8 +394,11 @@ module Alpine
           else
             "apk add font-terminus kbd"
           end
-          execute_guest_step(package_command, 180.seconds)
-          font_command = "setfont #{Alpine::GuestConsole.font_path(24)}"
+          ensure_command = "apk info -e font-terminus >/dev/null && "
+          ensure_command += "apk info -e kbd >/dev/null || #{package_command}"
+          execute_guest_step(ensure_command, 180.seconds)
+          height = Alpine::GuestConsole::DEFAULT_FONT_HEIGHT
+          font_command = "setfont #{Alpine::GuestConsole.font_path(height)}"
           execute_guest_step(font_command)
         end
         
@@ -1420,6 +1423,7 @@ module Alpine
       end
     end
   
+    DEFAULT_FONT_HEIGHT = 24
     FONT_HEIGHTS = [12, 14, 16, 18, 20, 22, 24, 28, 32] of Int32
     
     extend Font
@@ -1598,7 +1602,7 @@ module Alpine
     end
   
     SOURCE_REPOSITORY = "https://github.com/ch1c0t/alpine.iso.git"
-    SOURCE_REVISION = "d75c3d74055839da6658d328190bf6cfc1240ea4"
+    SOURCE_REVISION = "e9d4c7fa0157124b512737fd11198ba2a6ea8636"
     
     BINARY = Alpine::Binary.new(
       name: "alpine.iso",
@@ -1712,6 +1716,8 @@ module Alpine
         packages:
           - qemu-guest-agent
           - qemu-guest-agent-openrc
+          - font-terminus
+          - kbd
         services:
           default:
             - qemu-guest-agent
@@ -2090,7 +2096,8 @@ module Alpine
       end
       
       def focus_for(mkiso : Bool) : Bool
-        mkiso ? false : focus?
+        return ENV["TMUX"]?.nil? if mkiso
+        focus?
       end
     end
   
