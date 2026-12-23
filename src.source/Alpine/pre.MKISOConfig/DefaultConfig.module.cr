@@ -6,6 +6,8 @@ alpine:
   packages:
     - qemu-guest-agent
     - qemu-guest-agent-openrc
+    - font-terminus
+    - kbd
   services:
     default:
       - qemu-guest-agent

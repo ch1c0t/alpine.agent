@@ -19,8 +19,11 @@ def run : Nil
   else
     "apk add font-terminus kbd"
   end
-  execute_guest_step(package_command, 180.seconds)
-  font_command = "setfont #{Alpine::GuestConsole.font_path(24)}"
+  ensure_command = "apk info -e font-terminus >/dev/null && "
+  ensure_command += "apk info -e kbd >/dev/null || #{package_command}"
+  execute_guest_step(ensure_command, 180.seconds)
+  height = Alpine::GuestConsole::DEFAULT_FONT_HEIGHT
+  font_command = "setfont #{Alpine::GuestConsole.font_path(height)}"
   execute_guest_step(font_command)
 end
 

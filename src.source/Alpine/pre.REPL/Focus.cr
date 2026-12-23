@@ -13,5 +13,6 @@ def focus? : Bool
 end
 
 def focus_for(mkiso : Bool) : Bool
-  mkiso ? false : focus?
+  return ENV["TMUX"]?.nil? if mkiso
+  focus?
 end
