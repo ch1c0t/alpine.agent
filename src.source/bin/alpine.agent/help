@@ -8,7 +8,7 @@ Usage:
   alpine.agent --help | --version
 
 repl starts the alpine-host Tmux session without creating a VM.
-Run "iso update" there to refresh and stage source for guest-side compilation.
+Run "iso update" there to stage source for guest compilation.
 
 boot starts an Alpine guest and its full REPL.
 cmdd also installs cmdd; an optional YAML file supplies commands.

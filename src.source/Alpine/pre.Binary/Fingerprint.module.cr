@@ -8,7 +8,7 @@ def fingerprint : String
     install_path,
     "shards=#{shards}",
     "packages=#{packages.join(",")}",
-  source_path ? "source_path=#{source_path}" : "source_path=remote",
+    source_path ? "source_path=#{source_path}" : "source_path=remote",
     "flags=--release --static --no-debug",
   ].join("\n")
   Digest::SHA256.hexdigest(definition)

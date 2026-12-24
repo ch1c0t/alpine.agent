@@ -934,7 +934,7 @@ module Alpine
           install_path,
           "shards=#{shards}",
           "packages=#{packages.join(",")}",
-        source_path ? "source_path=#{source_path}" : "source_path=remote",
+          source_path ? "source_path=#{source_path}" : "source_path=remote",
           "flags=--release --static --no-debug",
         ].join("\n")
         Digest::SHA256.hexdigest(definition)
@@ -950,11 +950,13 @@ module Alpine
         valid_sha = /\A[0-9a-f]{40}\z/
         raise ArgumentError.new("invalid source revision") unless
           revision.matches?(valid_sha)
-          if path = source_path
-            valid_source = /\A\/mnt\/shared\/alpine\.iso\/sources\/[0-9a-f]{40}\z/
-            raise ArgumentError.new("invalid staged source path") unless
-              path.matches?(valid_source)
-          end
+        if path = source_path
+          prefix = "/mnt/shared/alpine.iso/sources/"
+          valid = path.starts_with?(prefix) &&
+            path.size == prefix.size + 40 &&
+            path[prefix.size..].matches?(/\A[0-9a-f]{40}\z/)
+          raise ArgumentError.new("invalid staged source path") unless valid
+        end
         valid_target = /\Asrc\/[A-Za-z0-9._\/-]+\.cr\z/
         raise ArgumentError.new("invalid Crystal target") unless
           target.matches?(valid_target) && !target.includes?("..")
@@ -1348,7 +1350,6 @@ module Alpine
 
   class ISOSourceUpdater
     module Checkout
-
       private def checkout(&on_output : String ->) : Nil
         if Dir.exists?(@checkout_path)
           git = File.join(@checkout_path, ".git")
@@ -1372,7 +1373,6 @@ module Alpine
       end
     end
     module Commands
-
       private def run_command(
         name : String,
         arguments : Array(String),
@@ -1394,7 +1394,6 @@ module Alpine
       end
     end
     module CopySource
-
       private def copy_source_files(destination : String) : Nil
         source_files.each do |source|
           relative = source.sub("#{@checkout_path}/", "")
@@ -1403,7 +1402,6 @@ module Alpine
           File.copy(source, target)
         end
       end
-
       private def remove_entry(path : String) : Nil
         if File.symlink?(path) || File.file?(path)
           File.delete(path)
@@ -1416,7 +1414,6 @@ module Alpine
       end
     end
     module PrepareSource
-
       private def prepare_source(
         &on_output : String ->
       ) : Nil
@@ -1431,7 +1428,6 @@ module Alpine
       end
     end
     module Revision
-
       private def current_revision : String
         content = String.build do |buffer|
           source_files.each do |path|
@@ -1443,13 +1439,11 @@ module Alpine
       end
     end
     module SourceFiles
-
       private def source_files : Array(String)
         files = [] of String
         collect_source_files(@checkout_path, files)
         files.sort
       end
-
       private def collect_source_files(
         directory : String,
         files : Array(String)
@@ -1466,7 +1460,6 @@ module Alpine
       end
     end
     module Stage
-
       private def stage_source(
         revision : String,
         &on_output : String ->
@@ -1484,11 +1477,12 @@ module Alpine
         marker = "#{revision_file}.tmp-#{Process.pid}"
         File.write(marker, "#{revision}\n")
         File.rename(marker, revision_file)
-        yield("Staged source snapshot #{revision} for guest-side compilation.\n")
+        message = "Staged source snapshot #{revision} for "
+        message += "guest-side compilation.\n"
+        yield(message)
       end
     end
     module ValidateSource
-
       private def validate_source : Nil
         source = File.join(@checkout_path, "src/bin/alpine.iso.cr")
         raise "alpine.iso source tree not found at #{@checkout_path}" unless
@@ -1498,15 +1492,12 @@ module Alpine
           File.exists?(git)
       end
     end
-
     SOURCE_REPOSITORY =
       "https://github.com/ch1c0t/alpine.iso.git"
     SOURCE_BRANCH = "main"
-
     @checkout_path : String
     @staged_path : String
     @refresh_checkout : Bool
-
     include Commands
     include Checkout
     include PrepareSource
@@ -1515,7 +1506,6 @@ module Alpine
     include Stage
     include CopySource
     include ValidateSource
-
     def initialize(shared_path : String, source_path : String? = nil)
       @refresh_checkout = source_path.nil?
       @checkout_path = if source_path
@@ -1529,7 +1519,6 @@ module Alpine
         File.expand_path(shared_path), "alpine.iso", "sources"
       )
     end
-
     def update(&on_output : String ->) : String
       prepare_source(&on_output)
       revision = current_revision
@@ -1537,7 +1526,6 @@ module Alpine
       revision
     end
   end
-
   class HostREPL
     SESSION = "alpine-host"
     FOCUS_ENV = "ALPINE_AGENT_REPL_FOCUS"

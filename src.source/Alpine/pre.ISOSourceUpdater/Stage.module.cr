@@ -16,5 +16,7 @@ private def stage_source(
   marker = "#{revision_file}.tmp-#{Process.pid}"
   File.write(marker, "#{revision}\n")
   File.rename(marker, revision_file)
-  yield("Staged source snapshot #{revision} for guest-side compilation.\n")
+  message = "Staged source snapshot #{revision} for "
+  message += "guest-side compilation.\n"
+  yield(message)
 end
