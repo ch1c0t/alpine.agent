@@ -16,3 +16,7 @@ private def register_iso(repl) : Nil
     end
   end
 end
+
+private def ensure_iso_guest : Nil
+  ensure_binary_guest
+end
