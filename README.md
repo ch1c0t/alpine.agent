@@ -127,6 +127,9 @@ The file must contain a non-empty YAML sequence of shell-command strings:
 The host copies the file into the VM's shared 9p directory and runs
 `cmdd` against that guest-side copy. Commands run sequentially in the guest.
 The host REPL remains available while provisioning and command execution run.
+The `results.yaml` and `visual_stream.log` reports are also written to the
+shared directory under
+`alpine/cmdd/<agent-run-id>/runs/<cmdd-run-id>/` instead of guest-local state.
 
 For an ISO whose filename identifies its Alpine release and architecture,
 the cache lives in the QEMU shared directory under:

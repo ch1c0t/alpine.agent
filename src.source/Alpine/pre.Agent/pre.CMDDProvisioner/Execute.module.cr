@@ -8,9 +8,11 @@ def execute_commands(commands_file : String) : Nil
   directory = File.join(@shared_path, relative)
   Dir.mkdir_p(directory)
   File.copy(source, File.join(directory, "commands.yml"))
-  guest_path = File.join("/mnt/shared", relative, "commands.yml")
+  guest_root = File.join("/mnt/shared", relative)
+  guest_path = File.join(guest_root, "commands.yml")
+  report_path = File.join(guest_root, "runs")
 
-  command = "cmdd #{guest_path}"
+  command = "CMDD_RUNS_DIR='#{report_path}' cmdd '#{guest_path}'"
   @run.bootstrap_step("run cmdd command list") do
     @guest_agent.execute_streaming(
       command, 1800.seconds
