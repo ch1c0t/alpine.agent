@@ -21,6 +21,7 @@ include Execution
 include StageOutput
 include BuilderTools
 include StagedBuild
+include InstallBinary
 
 def initialize(
   @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
