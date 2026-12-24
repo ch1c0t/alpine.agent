@@ -246,9 +246,10 @@ The host needs Git, Crystal, `readelf`, and the static libraries required
 by Crystal's `--static` build. Without a path, `iso update` fetches `main`;
 with a path, it builds that Git working tree without fetching. If you changed
 `src.source`, regenerate `src/` in that checkout before building.
-`--release --static --no-debug`, and verifies the result has no ELF
-interpreter or dynamic library dependencies before replacing the staged
-binary. The guest retains a pinned source-build fallback when no host-built
+The binary is built with `--release --static --no-debug`. The host verifies
+that it has no ELF interpreter or dynamic library dependencies before
+replacing the staged executable. A local checkout with uncommitted changes
+is reported with a `-dirty` revision suffix. The guest retains a pinned source-build fallback when no host-built
 binary has been staged.
 
 The ISO itself is still built inside the Alpine guest with Alpine's native
