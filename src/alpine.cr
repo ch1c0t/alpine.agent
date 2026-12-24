@@ -1397,8 +1397,6 @@ module Alpine
         revision : String,
         &on_output : String ->
       ) : Nil
-        yield("Installing alpine.iso dependencies...\n")
-        run_command("shards", ["install"], @checkout_path, &on_output)
         directory = File.dirname(@staged_path)
         Dir.mkdir_p(directory)
         temporary = "#{@staged_path}.tmp-#{Process.pid}"
