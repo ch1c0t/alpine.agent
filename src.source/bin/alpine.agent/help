@@ -16,7 +16,7 @@ Guest REPL:
   iso update [SOURCE_PATH]    Alias for binary update alpine.iso.
   cmdd update [SOURCE_PATH]   Alias for binary update cmdd.
   iso validate CONFIG.yml     Validate inside the guest.
-  iso build CONFIG.yml        Build inside the guest.
+  iso build [CONFIG.yml]      Build; defaults to the QGA Virt config.
 
 Set ALPINE_AGENT_REPL_FOCUS=false to keep the current Tmux client
 in its current pane. Switch to the REPL with:

@@ -12,6 +12,7 @@ include GuestCopy
 extend Read
 extend ResolveFilename
 extend TimestampedFilename
+extend GuestBuild
 
 def initialize(@output_dir : String, @filename : String)
   validate!

@@ -2051,6 +2051,27 @@ module Alpine
       YAML
     end
   
+    module GuestBuild
+      def guest_build_path(
+        run : Alpine::Run, shared_path : String
+      ) : String
+        directory = File.join(run.directory, "iso-build")
+        Dir.mkdir_p(directory)
+        output = File.join(shared_path, "alpine", "iso", "output")
+        Dir.mkdir_p(output)
+        source = File.join(directory, "default.yml")
+        content = Alpine::MKISOConfig::DEFAULT_CONFIG.sub(
+          "output_dir: ~/Downloads/ISOs",
+          "output_dir: /mnt/shared/alpine/iso/output"
+        )
+        raise "Default ISO output path is missing" if
+          content == Alpine::MKISOConfig::DEFAULT_CONFIG
+        File.write(source, content)
+        resolved = File.join(directory, "resolved.yml")
+        Alpine::MKISOConfig.resolve_filename(source, resolved, run.id)
+      end
+    end
+  
     module GuestCopy
       def guest_copy_command(destination : String) : String
         [
@@ -2181,6 +2202,7 @@ module Alpine
     extend Read
     extend ResolveFilename
     extend TimestampedFilename
+    extend GuestBuild
     
     def initialize(@output_dir : String, @filename : String)
       validate!
@@ -2341,6 +2363,14 @@ module Alpine
         end
       end
     
+      module DefaultISOBuild
+        private def default_iso_build_config : String
+          Alpine::MKISOConfig.guest_build_path(
+            @agent.run, @agent.vm.shared_path
+          )
+        end
+      end
+    
       module Font
         private def register_font(repl) : Nil
           repl.on_command("font") do |context, arguments|
@@ -2384,7 +2414,7 @@ module Alpine
             else
               usage = "Usage: iso update | "
               usage += "iso validate CONFIG.yml | "
-              usage += "iso build CONFIG.yml"
+              usage += "iso build [CONFIG.yml]"
               raise ArgumentError.new(usage)
             end
           end
@@ -2397,15 +2427,25 @@ module Alpine
     
       module ISOBuild
         private def build_iso(context, arguments) : Nil
-          path = iso_config_path(arguments)
+          unless arguments.size <= 1
+            raise ArgumentError.new("Usage: iso build [CONFIG.yml]")
+          end
+          default = arguments.empty?
+          path = default ? default_iso_build_config : iso_config_path(arguments)
           ensure_iso_guest
           @agent.validate_iso(path) do |_stream, chunk|
             context.write(chunk)
           end
           context.puts("ISO configuration is valid in the Alpine guest.")
-        
           @agent.start_iso_build(path)
           context.puts("ISO build started in the Alpine guest.")
+          if default
+            name = Alpine::MKISOConfig.read(path).filename
+            output = File.join(
+              @agent.vm.shared_path, "alpine", "iso", "output", name
+            )
+            context.puts("ISO output will be saved to: #{output}")
+          end
           context.puts(
             "Follow its output with: tmux select-window -t alpine:iso-build"
           )
@@ -2480,6 +2520,7 @@ module Alpine
       include ISO
       include ISOValidation
       include ISOBuild
+      include DefaultISOBuild
       include Binary
       include UpdateBinary
       
