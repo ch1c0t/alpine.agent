@@ -2220,15 +2220,6 @@ module Alpine
           end
         end
         
-        private def update_iso_builder(context, arguments) : Nil
-          raise ArgumentError.new("Usage: iso update") unless arguments.empty?
-          context.puts("Updating alpine.iso on the host...")
-          revision = @agent.update_iso_builder do |output|
-            context.write(output)
-          end
-          context.puts("Host alpine.iso updated to #{revision}.")
-        end
-        
         private def ensure_iso_guest : Nil
           return if @agent.guest_provisioned?
           message = "Guest provisioning is already running; "
@@ -2293,9 +2284,17 @@ module Alpine
       include Bootstrap
       include Font
       include ISO
-      include ISOUpdate
       include ISOValidation
       include ISOBuild
+      
+      private def update_iso_builder(context, arguments) : Nil
+        raise ArgumentError.new("Usage: iso update") unless arguments.empty?
+        context.puts("Updating alpine.iso on the host...")
+        revision = @agent.update_iso_builder do |output|
+          context.write(output)
+        end
+        context.puts("Host alpine.iso updated to #{revision}.")
+      end
       
       def initialize(
         @agent : Agent,

@@ -19,7 +19,6 @@ YAML command file:
     - apk update
     - apk add curl
     - curl -I https://example.com
-
 REPL:
   iso update
     Fetch and build alpine.iso on the host; no guest command is run.
