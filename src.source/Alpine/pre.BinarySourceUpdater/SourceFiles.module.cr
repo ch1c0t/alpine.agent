@@ -1,4 +1,3 @@
-
 private def source_files : Array(String)
   files = [] of String
   collect_source_files(@checkout_path, files)

@@ -1,4 +1,3 @@
-
 private def register_iso(repl) : Nil
   repl.on_command("iso") do |context, arguments|
     action = arguments.shift?
@@ -8,19 +7,7 @@ private def register_iso(repl) : Nil
     when "build"
       build_iso(context, arguments)
     when "update"
-      unless arguments.size <= 1
-        raise ArgumentError.new("Usage: iso update [SOURCE_PATH]")
-      end
-      ensure_iso_guest
-      context.puts("Updating alpine.iso source on the host...")
-      revision = @agent.update_iso_source(
-        arguments.first?
-      ) do |_stream, chunk|
-        context.write(chunk)
-      end
-      context.puts(
-        "Built and installed alpine.iso #{revision} in Alpine guest."
-      )
+      update_binary_command(context, arguments, "alpine.iso")
     else
       usage = "Usage: iso update | "
       usage += "iso validate CONFIG.yml | "
@@ -28,9 +15,4 @@ private def register_iso(repl) : Nil
       raise ArgumentError.new(usage)
     end
   end
-end
-private def ensure_iso_guest : Nil
-  return if @agent.guest_provisioned?
-  message = "Guest bootstrap is running; retry when it finishes"
-  raise message unless @agent.bootstrap
 end

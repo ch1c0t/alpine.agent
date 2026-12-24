@@ -1,4 +1,3 @@
-
 private def current_revision : String
   content = String.build do |buffer|
     source_files.each do |path|

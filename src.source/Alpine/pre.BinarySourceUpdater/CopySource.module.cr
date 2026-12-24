@@ -1,4 +1,3 @@
-
 private def copy_source_files(destination : String) : Nil
   source_files.each do |source|
     relative = source.sub("#{@checkout_path}/", "")

@@ -1,4 +1,3 @@
-
 private def stage_source(
   revision : String,
   &on_output : String ->
@@ -12,11 +11,5 @@ private def stage_source(
     copy_source_files(temporary)
     File.rename(temporary, target)
   end
-  revision_file = File.join(File.dirname(@staged_path), "revision")
-  marker = "#{revision_file}.tmp-#{Process.pid}"
-  File.write(marker, "#{revision}\n")
-  File.rename(marker, revision_file)
-  message = "Staged source snapshot #{revision} for "
-  message += "guest-side compilation.\n"
-  yield(message)
+  yield("Staged #{@binary.name} source snapshot #{revision}.\n")
 end

@@ -1,4 +1,3 @@
-
 private def run_command(
   name : String,
   arguments : Array(String),

@@ -1,27 +1,28 @@
-
 require "spec"
 require "../../src/alpine"
 require "../support/bootstrap"
 
-describe Alpine::ISOProvisioner do
-  it "uses staged source in the guest compiler" do
+describe Alpine::BinaryUpdater do
+  it "builds a staged source snapshot inside the guest" do
     SpecSupport.with_state_directory do |directory|
+      source = File.join(directory, "cmdd")
+      target = File.join(source, Alpine::CMDD::BINARY.target)
+      Dir.mkdir_p(File.dirname(target))
+      Dir.mkdir_p(File.join(source, ".git"))
+      File.write(target, "puts \"guest source\"\n")
       shared = File.join(directory, "shared")
-      revision = "b" * 40
-      source = File.join(shared, "alpine.iso", "sources", revision)
-      entrypoint = File.join(source, "src", "bin", "alpine.iso.cr")
-      Dir.mkdir_p(File.dirname(entrypoint))
-      File.write(entrypoint, "puts \"guest source\"\n")
-      marker = File.join(shared, "alpine.iso", "revision")
-      File.write(marker, "#{revision}\n")
-      run = Alpine::Run.new(directory)
       events = [] of String
       guest = SpecSupport::GuestAgent.new(events)
-      provisioner = Alpine::ISOProvisioner.new(guest, run, nil, shared)
-      provisioner.install_builder { |_stream, _chunk| }
+      updater = Alpine::BinaryUpdater.new(guest, nil, shared)
+      revision = updater.update(
+        Alpine::CMDD::BINARY, source
+      ) { |_, _| }
+      revision.should match(/\A[0-9a-f]{40}\z/)
       command = events.join("\n")
-      command.should contain("cp -R '/mnt/shared/alpine.iso/sources/")
-      command.should contain("crystal build 'src/bin/alpine.iso.cr'")
+      command.should contain(
+        "cp -R '/mnt/shared/alpine/bin/sources/cmdd/"
+      )
+      command.should contain("crystal build 'src/bin/cmdd.cr'")
     end
   end
 end

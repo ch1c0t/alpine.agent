@@ -222,25 +222,44 @@ for that boot-time configuration after QEMU Guest Agent connects. If absent,
 it refreshes APK indexes when either package is missing, installs
 `font-terminus` and `kbd`, and runs `setfont` for the current boot.
 
-The REPL started by `alpine.agent boot` controls the running guest.
-Run `iso update` there to refresh the managed `alpine.iso` main checkout
-on Debian and stage a versioned source snapshot in the QEMU shared directory.
-Pass a local Git working tree to stage that tree instead, including
-uncommitted changes. The command then invokes the guest-side compiler through
-QEMU Guest Agent and installs the resulting static executable in the current
-Alpine guest. There is no separate host-only REPL.
+The guest-connected REPL started by `alpine.agent boot` controls
+binaries installed in the running Alpine guest. Use the unified updater:
 
-The managed checkout lives under
-`~/.local/state/alpine.agent/sources/alpine.iso`; staged snapshots live under
-`shared/alpine.iso/sources/<snapshot-id>`. The guest caches compiled
-executables by source snapshot and architecture, so an unchanged snapshot is
-reused while a new snapshot triggers compilation inside Alpine. Updating the
-source does not require restarting an already-running guest.
+~~~text
+binary list
+binary update alpine.iso
+binary update cmdd
+~~~
 
-The host needs Git, but does not need Crystal, `readelf`, or Crystal's static
-linking libraries for `iso update`. Without a path, it fetches `main`; with a
-path, it snapshots the specified Git working tree without fetching. If you
-change `src.source`, regenerate `src/` in that checkout before updating.
+Project aliases remain available:
+
+~~~text
+iso update
+iso update /path/to/alpine.iso
+cmdd update
+cmdd update /path/to/cmdd
+~~~
+
+The updater refreshes each project's configured Git branch on the host, or
+snapshots a supplied local Git working tree including uncommitted changes.
+It stages an immutable, content-fingerprinted source snapshot in the QEMU
+shared directory, then builds, verifies, caches, and atomically installs the
+static executable inside the already-running Alpine guest. No guest reboot
+is required. Updating a binary does not build an ISO image or execute a
+cmdd YAML workload.
+
+Source snapshots live under
+`shared/alpine/bin/sources/<binary>/<fingerprint>`; compiled binaries are
+cached separately under
+`shared/alpine/bin/<binary>/<fingerprint>/<architecture>`.
+The cache identity includes the source snapshot, branch, build definition,
+compiler version, guest architecture, and build format.
+
+Adding another project requires a `Binary` definition and a catalog entry.
+Project-specific build requirements remain in that definition; the common
+source updater and guest builder handle the shared lifecycle. The host needs
+Git, but not Crystal or the guest's static-linking toolchain.
+
 The ISO itself is still built inside the Alpine guest with Alpine's native
 `mkimage.sh`; Docker is not used. Native ISO build prerequisites are
 installed in the guest through APK, using the existing shared APK cache.

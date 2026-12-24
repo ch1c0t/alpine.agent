@@ -17,8 +17,6 @@ BINARY = Alpine::Binary.new(
 @binary_builder : Alpine::BinaryBuilder
 
 include ConfigTransfer
-include InstallBinary
-include BuildExecutable
 include Execution
 include StageOutput
 include BuilderTools
