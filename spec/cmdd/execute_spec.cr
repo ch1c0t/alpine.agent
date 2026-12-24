@@ -21,8 +21,8 @@ describe Alpine::Agent::CMDDProvisioner do
       relative = File.join("alpine", "cmdd", run.id, "commands.yml")
       File.read(File.join(shared, relative)).should eq(content)
       reports = File.join("alpine", "cmdd", run.id, "runs")
-      expected = "qga.execute_streaming:CMDD_RUNS_DIR=/mnt/shared/"
-      expected += "#{reports} cmdd '/mnt/shared/#{relative}'"
+      expected = "qga.execute_streaming:CMDD_RUNS_DIR='/mnt/shared/"
+      expected += "#{reports}' cmdd '/mnt/shared/#{relative}'"
       events.last.should eq(expected)
     end
   end
