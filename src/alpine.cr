@@ -2051,6 +2051,27 @@ module Alpine
       YAML
     end
   
+    module GuestBuild
+      def guest_build_path(
+        run : Alpine::Run, shared_path : String
+      ) : String
+        directory = File.join(run.directory, "iso-build")
+        Dir.mkdir_p(directory)
+        output = File.join(shared_path, "alpine", "iso", "output")
+        Dir.mkdir_p(output)
+        source = File.join(directory, "default.yml")
+        content = Alpine::MKISOConfig::DEFAULT_CONFIG.sub(
+          "output_dir: ~/Downloads/ISOs",
+          "output_dir: /mnt/shared/alpine/iso/output"
+        )
+        raise "Default ISO output path is missing" if
+          content == Alpine::MKISOConfig::DEFAULT_CONFIG
+        File.write(source, content)
+        resolved = File.join(directory, "resolved.yml")
+        Alpine::MKISOConfig.resolve_filename(source, resolved, run.id)
+      end
+    end
+  
     module GuestCopy
       def guest_copy_command(destination : String) : String
         [
@@ -2164,27 +2185,6 @@ module Alpine
         raise ArgumentError.new("Invalid run ID: #{run_id}") unless suffix
         timestamp = now.to_utc.to_s("%Y%m%dT%H%M%SZ")
         "alpine-#{timestamp}-#{suffix}.iso"
-      end
-    end
-  
-    module GuestBuild
-      def guest_build_path(
-        run : Alpine::Run, shared_path : String
-      ) : String
-        directory = File.join(run.directory, "iso-build")
-        Dir.mkdir_p(directory)
-        output = File.join(shared_path, "alpine", "iso", "output")
-        Dir.mkdir_p(output)
-        source = File.join(directory, "default.yml")
-        content = Alpine::MKISOConfig::DEFAULT_CONFIG.sub(
-          "output_dir: ~/Downloads/ISOs",
-          "output_dir: /mnt/shared/alpine/iso/output"
-        )
-        raise "Default ISO output path is missing" if
-          content == Alpine::MKISOConfig::DEFAULT_CONFIG
-        File.write(source, content)
-        resolved = File.join(directory, "resolved.yml")
-        Alpine::MKISOConfig.resolve_filename(source, resolved, run.id)
       end
     end
   
@@ -2363,6 +2363,14 @@ module Alpine
         end
       end
     
+      module DefaultISOBuild
+        private def default_iso_build_config : String
+          Alpine::MKISOConfig.guest_build_path(
+            @agent.run, @agent.vm.shared_path
+          )
+        end
+      end
+    
       module Font
         private def register_font(repl) : Nil
           repl.on_command("font") do |context, arguments|
@@ -2440,14 +2448,6 @@ module Alpine
           end
           context.puts(
             "Follow its output with: tmux select-window -t alpine:iso-build"
-          )
-        end
-      end
-    
-      module DefaultISOBuild
-        private def default_iso_build_config : String
-          Alpine::MKISOConfig.guest_build_path(
-            @agent.run, @agent.vm.shared_path
           )
         end
       end
