@@ -12,7 +12,7 @@ describe Alpine::MKISOConfig do
       settings.output_dir.should eq("/mnt/shared/alpine/iso/output")
       settings.filename.should match(/\Aalpine-.*\.iso\z/)
       output = File.join(shared, "alpine", "iso", "output")
-      File.directory?(output).should be_true
+      Dir.exists?(output).should be_true
       File.read(config).should contain("profile: virt")
       File.read(config).should contain("qemu-guest-agent")
     end
