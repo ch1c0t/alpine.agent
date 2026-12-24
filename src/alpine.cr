@@ -850,9 +850,12 @@ module Alpine
   
     module ISOUpdate
       def update_iso_builder(
+        source_path : String? = nil,
         &on_output : String ->
       ) : String
-        builder = Alpine::ISOSourceBuilder.new(@vm.shared_path)
+        builder = Alpine::ISOSourceBuilder.new(
+          @vm.shared_path, source_path
+        )
         builder.update(&on_output)
       end
     end
@@ -1427,16 +1430,53 @@ module Alpine
       end
     end
     
+    module PrepareSource
+      private def prepare_source(
+        &on_output : String ->
+      ) : Nil
+        if @refresh_checkout
+          Dir.mkdir_p(File.dirname(@checkout_path))
+          yield("Refreshing alpine.iso main branch...\n")
+          checkout(&on_output)
+        else
+          validate_source
+        end
+      end
+    end
+    
+    module Revision
+      private def current_revision : String
+        revision = capture_command("git", ["rev-parse", "HEAD"])
+        dirty = capture_command("git", ["status", "--porcelain"])
+        dirty.empty? ? revision : "#{revision}-dirty"
+      end
+    end
+    
+    module ValidateSource
+      private def validate_source : Nil
+        source = File.join(@checkout_path, "src/bin/alpine.iso.cr")
+        raise "alpine.iso source tree not found at #{@checkout_path}" unless
+          File.file?(source)
+      end
+    end
+    
     @checkout_path : String
     @staged_path : String
+    @refresh_checkout : Bool
     
     include Commands
     include Checkout
     include Compile
+    include PrepareSource
+    include Revision
+    include ValidateSource
     
-    def initialize(shared_path : String)
+    def initialize(shared_path : String, source_path : String? = nil)
       state = Alpine::Run.state_directory
-      @checkout_path = File.join(state, "sources", "alpine.iso")
+      @refresh_checkout = source_path.nil?
+      @checkout_path = source_path ?
+        File.expand_path(source_path) :
+        File.join(state, "sources", "alpine.iso")
       shared = File.expand_path(shared_path)
       @staged_path = File.join(
         shared, "alpine.iso", "bin", "alpine.iso"
@@ -1444,10 +1484,8 @@ module Alpine
     end
     
     def update(&on_output : String ->) : String
-      Dir.mkdir_p(File.dirname(@checkout_path))
-      yield("Refreshing alpine.iso main branch on the host...\n")
-      checkout(&on_output)
-      revision = capture_command("git", ["rev-parse", "HEAD"])
+      prepare_source(&on_output)
+      revision = current_revision
       compile(revision, &on_output)
       revision
     end
@@ -1513,11 +1551,13 @@ module Alpine
       private def register_commands(repl) : Nil
         repl.on_command("iso") do |context, arguments|
           action = arguments.shift?
-          unless action == "update" && arguments.empty?
-            raise ArgumentError.new("Usage: iso update")
+          unless action == "update" && arguments.size <= 1
+            raise ArgumentError.new("Usage: iso update [SOURCE_PATH]")
           end
           context.puts("Updating alpine.iso on the host...")
-          builder = Alpine::ISOSourceBuilder.new(@shared_path)
+          builder = Alpine::ISOSourceBuilder.new(
+            @shared_path, arguments.first?
+          )
           revision = builder.update do |output|
             context.write(output)
           end
@@ -2281,9 +2321,11 @@ module Alpine
             when "build"
               build_iso(context, arguments)
             when "update"
-              raise ArgumentError.new("Usage: iso update") unless arguments.empty?
+              unless arguments.size <= 1
+                raise ArgumentError.new("Usage: iso update [SOURCE_PATH]")
+              end
               context.puts("Updating alpine.iso on the host...")
-              revision = @agent.update_iso_builder do |output|
+              revision = @agent.update_iso_builder(arguments.first?) do |output|
                 context.write(output)
               end
               context.puts("Host alpine.iso updated to #{revision}.")

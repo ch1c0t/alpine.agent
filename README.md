@@ -231,8 +231,9 @@ it refreshes APK indexes when either package is missing, installs
 
 The standalone host REPL is available without starting QEMU:
 `./bin/alpine.agent repl` opens the `alpine-host` Tmux session. Run
-`iso update` there to refresh the `alpine.iso` source checkout and build a
-statically linked executable on the host. It stages the binary in the QEMU
+`iso update` there to refresh the managed `alpine.iso` main checkout and
+build a static executable. Pass a local checkout path to build its working
+tree instead, including uncommitted changes. It stages the binary in the QEMU
 shared directory, so changing `alpine.iso` no longer requires booting the
 guest or compiling its executable inside the guest. This does not create a
 VM, invoke QEMU Guest Agent, or run a guest command. The next guest-side
@@ -242,8 +243,9 @@ executable before running it. The managed source checkout lives under
 `shared/alpine.iso/bin/alpine.iso`.
 
 The host needs Git, Crystal, `readelf`, and the static libraries required
-by Crystal's `--static` build. `iso update` fetches the latest `main` branch
-and builds with
+by Crystal's `--static` build. Without a path, `iso update` fetches `main`;
+with a path, it builds that Git working tree without fetching. If you changed
+`src.source`, regenerate `src/` in that checkout before building.
 `--release --static --no-debug`, and verifies the result has no ELF
 interpreter or dynamic library dependencies before replacing the staged
 binary. The guest retains a pinned source-build fallback when no host-built

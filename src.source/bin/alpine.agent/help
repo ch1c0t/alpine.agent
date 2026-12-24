@@ -15,10 +15,11 @@ cmdd also installs cmdd; an optional YAML file supplies commands.
 mkiso builds an ISO in the guest and copies it to the host.
 
 Guest REPL:
-  iso update                 Build alpine.iso on the host.
+  iso update [SOURCE_PATH]   Build alpine.iso on the host.
+                               Optional local working tree.
   iso validate CONFIG.yml    Validate inside the guest.
   iso build CONFIG.yml       Build inside the guest.
 
 Set ALPINE_AGENT_REPL_FOCUS=false to keep the current Tmux client
-in its current pane. Switch with: tmux switch-client -t alpine
-Host-only REPL uses the alpine-host session.
+in its current pane. Switch to host REPL with:
+  tmux switch-client -t alpine-host
