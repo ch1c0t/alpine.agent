@@ -26,6 +26,16 @@ bundle exec rake
 
 ## Run
 
+Start the host-only REPL without starting QEMU:
+
+~~~sh
+./bin/alpine.agent repl
+~~~
+
+Run `iso update` in the `alpine-host` Tmux session.
+
+To start the Alpine guest and its full REPL:
+
 ~~~sh
 ./bin/alpine.agent boot
 
@@ -219,19 +229,21 @@ for that boot-time configuration after QEMU Guest Agent connects. If absent,
 it refreshes APK indexes when either package is missing, installs
 `font-terminus` and `kbd`, and runs `setfont` for the current boot.
 
-The host REPL provides `iso update` to refresh the `alpine.iso` source
-checkout and build a statically linked executable on the host. It stages the
-binary in the QEMU shared directory, so changing `alpine.iso` no longer
-requires compiling its executable inside the guest. The command does not
-invoke QEMU Guest Agent or run a guest command. The next guest-side
+The standalone host REPL is available without starting QEMU:
+`./bin/alpine.agent repl` opens the `alpine-host` Tmux session. Run
+`iso update` there to refresh the `alpine.iso` source checkout and build a
+statically linked executable on the host. It stages the binary in the QEMU
+shared directory, so changing `alpine.iso` no longer requires booting the
+guest or compiling its executable inside the guest. This does not create a
+VM, invoke QEMU Guest Agent, or run a guest command. The next guest-side
 `iso validate`, `iso build`, or `mkiso` operation installs the staged
 executable before running it. The managed source checkout lives under
 `~/.local/state/alpine.agent/sources/alpine.iso`; the staged binary is at
 `shared/alpine.iso/bin/alpine.iso`.
 
-The host needs Git, Shards, Crystal, `readelf`, and the static libraries
-required by Crystal's `--static` build. `iso update` fetches the latest
-`main` branch, runs `shards install`, builds with
+The host needs Git, Crystal, `readelf`, and the static libraries required
+by Crystal's `--static` build. `iso update` fetches the latest `main` branch
+and builds with
 `--release --static --no-debug`, and verifies the result has no ELF
 interpreter or dynamic library dependencies before replacing the staged
 binary. The guest retains a pinned source-build fallback when no host-built

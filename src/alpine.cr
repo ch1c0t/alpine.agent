@@ -1182,8 +1182,11 @@ module Alpine
         Act::CMDD.new(args).run
       when "mkiso"
         Act::MKISO.new(args).run
+      when "repl"
+        raise ArgumentError.new("Usage: alpine.agent repl") unless args.empty?
+        HostREPL.new.run
       else
-        STDERR.puts "Usage: alpine.agent boot | cmdd | mkiso [PATH]"
+        STDERR.puts "Usage: alpine.agent boot | cmdd | mkiso [PATH] | repl"
         STDERR.puts "       alpine.agent --help | --version"
         exit 1
       end
@@ -1502,6 +1505,69 @@ module Alpine
     end
   end
 
+  class HostREPL
+    SESSION = "alpine-host"
+    FOCUS_ENV = "ALPINE_AGENT_REPL_FOCUS"
+    
+    module Commands
+      private def register_commands(repl) : Nil
+        repl.on_command("iso") do |context, arguments|
+          action = arguments.shift?
+          unless action == "update" && arguments.empty?
+            raise ArgumentError.new("Usage: iso update")
+          end
+          context.puts("Updating alpine.iso on the host...")
+          builder = Alpine::ISOSourceBuilder.new(@shared_path)
+          revision = builder.update do |output|
+            context.write(output)
+          end
+          context.puts("Host alpine.iso updated to #{revision}.")
+        end
+      end
+    end
+    
+    module Lifecycle
+      def run : Nil
+        Signal::INT.trap { stop; exit }
+        Signal::TERM.trap { stop; exit }
+        focus = ENV.fetch(FOCUS_ENV, "true").downcase != "false"
+        begin
+          @definition.start(focus: focus)
+          @started = true
+          @definition.serve
+        ensure
+          stop
+        end
+      end
+      
+      def stop : Nil
+        return if @stopped
+        @stopped = true
+        @definition.stop if @started
+      end
+    end
+    
+    @shared_path : String
+    @definition : TmuxREPL::Definition
+    @started = false
+    @stopped = false
+    
+    include Commands
+    include Lifecycle
+    
+    def self.shared_path : String
+      File.exists?("./shared") ? "./shared/" :
+        "#{ENV["HOME"]}/shared/"
+    end
+    
+    def initialize
+      @shared_path = self.class.shared_path
+      @definition = TmuxREPL.define(SESSION) do |repl|
+        register_commands(repl)
+      end
+    end
+  end
+  
   class GuestConsole
     module CommandErrors
       def command_error?(text : String) : Bool
