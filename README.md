@@ -208,8 +208,10 @@ The REPL exposes guest-side Alpine ISO building:
 
 - `iso validate CONFIG.yml` — transfer and validate a configuration inside
   the running Alpine guest.
-- `iso build CONFIG.yml` — build an ISO natively inside the guest, streaming
-  output to the detached `iso-build` tmux window.
+- `iso build [CONFIG.yml]` — build an ISO natively inside the guest, streaming
+  output to the detached `iso-build` tmux window. Without a path, it uses the
+  bundled QEMU Guest Agent Virt config and saves the ISO under the host's
+  shared directory at `shared/alpine/iso/output/`.
 
 The custom ISO includes `font-terminus` and `kbd`, sets
 `/etc/conf.d/consolefont` to `ter-124n.psf.gz`, and enables OpenRC's

@@ -11,7 +11,7 @@ private def register_iso(repl) : Nil
     else
       usage = "Usage: iso update | "
       usage += "iso validate CONFIG.yml | "
-      usage += "iso build CONFIG.yml"
+      usage += "iso build [CONFIG.yml]"
       raise ArgumentError.new(usage)
     end
   end

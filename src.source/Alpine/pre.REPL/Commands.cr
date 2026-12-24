@@ -4,6 +4,7 @@ include Font
 include ISO
 include ISOValidation
 include ISOBuild
+include DefaultISOBuild
 include Binary
 include UpdateBinary
 
