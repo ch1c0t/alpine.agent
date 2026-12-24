@@ -7,6 +7,21 @@ require "digest/sha256"
 module Alpine
 
   class Agent
+    module BinaryUpdate
+      def binary_definitions : Array(Binary)
+        BinaryCatalog.all
+      end
+      
+      def update_binary(
+        name : String,
+        source_path : String? = nil,
+        &on_output : Symbol, String ->
+      ) : String
+        binary = BinaryCatalog.fetch(name)
+        @binary_updater.update(binary, source_path, &on_output)
+      end
+    end
+  
     module Boot
       def boot : Nil
         Log.info { "Waiting for Alpine login prompt" }
@@ -731,6 +746,15 @@ module Alpine
       end
     end
   
+    module ISOUpdate
+      def update_iso_source(
+        source_path : String? = nil,
+        &on_output : Symbol, String ->
+      ) : String
+        update_binary("alpine.iso", source_path, &on_output)
+      end
+    end
+  
     module ISOValidation
       def validate_iso(
         config_path : String,
@@ -824,6 +848,9 @@ module Alpine
         @iso_provisioner = ISOProvisioner.new(
           guest_agent, @run, @package_cache, @vm.shared_path
         )
+        @binary_updater = BinaryUpdater.new(
+          guest_agent, @package_cache, @vm.shared_path
+        )
         @iso_build_mutex = Mutex.new
         @terminated = false
       end
@@ -848,21 +875,6 @@ module Alpine
       end
     end
   
-    module ISOUpdate
-
-      def update_iso_source(
-        source_path : String? = nil,
-        &on_output : Symbol, String ->
-      ) : String
-        updater = Alpine::ISOSourceUpdater.new(
-          @vm.shared_path, source_path
-        )
-        revision = updater.update { |output| yield(:stdout, output) }
-        @iso_provisioner.install_builder(&on_output)
-        revision
-      end
-    end
-
     module Terminate
       def terminate : Bool
         return true if @terminated
@@ -893,29 +905,26 @@ module Alpine
     @bootstrapper : Bootstrap
     @cmdd_provisioner : CMDDProvisioner
     @iso_provisioner : ISOProvisioner
+    @binary_updater : BinaryUpdater
     @iso_build_mutex : Mutex
     @iso_build_running = false
-    
     getter vm : QEMU::VM
     getter interaction : QEMU::Interaction
     getter run : Alpine::Run
-    
     def bootstrap : Bool
       @bootstrapper.call
     end
-    
     def guest_provisioned? : Bool
       @bootstrapper.provisioned?
     end
-    
     def guest_agent_ready? : Bool
       @bootstrapper.guest_agent_ready?
     end
-    
     extend ISO
     include Initialize
     include Boot
     include CMDDIntegration
+    include BinaryUpdate
     include ISOBuildExecution
     include ISOBuild
     include MKISO
@@ -928,13 +937,8 @@ module Alpine
     module Fingerprint
       def fingerprint : String
         definition = [
-          "format=1",
-          name,
-          repository,
-          revision,
-          target,
-          install_path,
-          "shards=#{shards}",
+          "format=1", name, repository, revision, branch, target,
+          install_path, "shards=#{shards}",
           "packages=#{packages.join(",")}",
           source_path ? "source_path=#{source_path}" : "source_path=remote",
           "flags=--release --static --no-debug",
@@ -942,6 +946,7 @@ module Alpine
         Digest::SHA256.hexdigest(definition)
       end
     end
+  
     module Validate
       private def validate! : Nil
         raise ArgumentError.new("invalid binary name") unless
@@ -952,16 +957,17 @@ module Alpine
         valid_sha = /\A[0-9a-f]{40}\z/
         raise ArgumentError.new("invalid source revision") unless
           revision.matches?(valid_sha)
+        valid_branch = /\A[A-Za-z0-9][A-Za-z0-9._\/-]*\z/.matches?(branch)
+        valid_branch &&= !branch.includes?("..")
+        raise ArgumentError.new("invalid source branch") unless valid_branch
         if path = source_path
-          prefix = "/mnt/shared/alpine.iso/sources/"
-          valid = path.starts_with?(prefix) &&
-            path.size == prefix.size + 40 &&
-            path[prefix.size..].matches?(/\A[0-9a-f]{40}\z/)
-          raise ArgumentError.new("invalid staged source path") unless valid
+          expected = "/mnt/shared/alpine/bin/sources/#{name}/#{revision}"
+          raise ArgumentError.new("invalid staged source path") unless
+            path == expected
         end
         valid_target = /\Asrc\/[A-Za-z0-9._\/-]+\.cr\z/
         raise ArgumentError.new("invalid Crystal target") unless
-          target.matches?(valid_target) && !target.includes?("..")
+          valid_target.matches?(target) && !target.includes?("..")
         valid_path = install_path.starts_with?("/usr/local/bin/")
         raise ArgumentError.new("invalid installation path") unless
           valid_path && File.basename(install_path) == name
@@ -971,33 +977,35 @@ module Alpine
         end
       end
     end
+  
     @name : String
     @repository : String
     @revision : String
+    @branch : String
     @target : String
     @install_path : String
     @shards : Bool
     @packages : Array(String)
     @source_path : String?
-
     getter name : String
     getter repository : String
     getter revision : String
+    getter branch : String
     getter target : String
     getter install_path : String
     getter shards : Bool
     getter packages : Array(String)
     getter source_path : String?
-
     include Fingerprint
     include Validate
-
+    
     def initialize(
       @name : String,
       @repository : String,
       @revision : String,
       @target : String,
       @install_path : String,
+      @branch : String = "main",
       @shards : Bool = false,
       packages : Array(String) = [] of String,
       @source_path : String? = nil
@@ -1009,7 +1017,7 @@ module Alpine
 
   class BinaryBuilder
     module Build
-
+      
       private def build : String
         commands = [
           "  echo 'Cache miss; building static #{@binary.name}'",
@@ -1044,7 +1052,7 @@ module Alpine
         commands.join("\n")
       end
     end
-
+  
     module Cache
       private def cache_variables : String
         root = File.join(CACHE_ROOT, @binary.name, @binary.revision)
@@ -1193,11 +1201,255 @@ module Alpine
     end
   end
 
+  class BinaryCatalog
+    def self.all : Array(Binary)
+      [ISOProvisioner::BINARY, CMDD::BINARY]
+    end
+    
+    def self.fetch(name : String) : Binary
+      all.find { |binary| binary.name == name } ||
+        raise ArgumentError.new("Unknown binary: #{name}")
+    end
+  end
+
+  class BinarySourceUpdater
+    module Checkout
+      private def checkout(&on_output : String ->) : Nil
+        if Dir.exists?(@checkout_path)
+          git = File.join(@checkout_path, ".git")
+          raise "Managed #{@binary.name} checkout is invalid" unless
+            File.exists?(git)
+          fetch = [
+            "-C", @checkout_path, "fetch", "--depth", "1",
+            "origin", @binary.branch,
+          ]
+          run_command("git", fetch, @checkout_path, &on_output)
+          reset = ["-C", @checkout_path, "reset", "--hard", "FETCH_HEAD"]
+          run_command("git", reset, @checkout_path, &on_output)
+        else
+          clone = [
+            "clone", "--depth", "1", "--single-branch",
+            "--branch", @binary.branch, @binary.repository, @checkout_path,
+          ]
+          run_command("git", clone, nil, &on_output)
+        end
+      end
+    end
+  
+    module Commands
+      private def run_command(
+        name : String,
+        arguments : Array(String),
+        chdir : String?,
+        &on_output : String ->
+      ) : Nil
+        output = IO::Memory.new
+        status = Process.run(
+          name, arguments, chdir: chdir,
+          output: output, error: output
+        )
+        result = output.to_s
+        yield(result) unless result.empty?
+        unless status.success?
+          message = "#{name} failed with exit code #{status.exit_code}"
+          raise "#{message}: #{result}" unless result.empty?
+          raise message
+        end
+      end
+    end
+  
+    module CopySource
+      private def copy_source_files(destination : String) : Nil
+        source_files.each do |source|
+          relative = source.sub("#{@checkout_path}/", "")
+          target = File.join(destination, relative)
+          Dir.mkdir_p(File.dirname(target))
+          File.copy(source, target)
+        end
+      end
+      
+      private def remove_entry(path : String) : Nil
+        if File.symlink?(path) || File.file?(path)
+          File.delete(path)
+        elsif Dir.exists?(path)
+          Dir.children(path).each do |entry|
+            remove_entry(File.join(path, entry))
+          end
+          Dir.delete(path)
+        end
+      end
+    end
+  
+    module PrepareSource
+      private def prepare_source(
+        &on_output : String ->
+      ) : Nil
+        if @refresh_checkout
+          Dir.mkdir_p(File.dirname(@checkout_path))
+          yield("Refreshing #{@binary.name} #{@binary.branch}...\n")
+          checkout(&on_output)
+        else
+          yield("Using local #{@binary.name} working tree...\n")
+        end
+        validate_source
+      end
+    end
+  
+    module Revision
+      private def current_revision : String
+        content = String.build do |buffer|
+          source_files.each do |path|
+            buffer << path.sub("#{@checkout_path}/", "") << '\0'
+            buffer << File.read(path) << '\0'
+          end
+        end
+        Digest::SHA256.hexdigest(content)[0, 40]
+      end
+    end
+  
+    module SourceFiles
+      private def source_files : Array(String)
+        files = [] of String
+        collect_source_files(@checkout_path, files)
+        files.sort
+      end
+      
+      private def collect_source_files(
+        directory : String,
+        files : Array(String)
+      ) : Nil
+        Dir.children(directory).sort.each do |entry|
+          next if entry == ".git"
+          path = File.join(directory, entry)
+          if Dir.exists?(path)
+            collect_source_files(path, files)
+          elsif File.file?(path)
+            files << path
+          end
+        end
+      end
+    end
+  
+    module Stage
+      private def stage_source(
+        revision : String,
+        &on_output : String ->
+      ) : Nil
+        Dir.mkdir_p(@staged_path)
+        target = File.join(@staged_path, revision)
+        unless Dir.exists?(target)
+          temporary = "#{target}.tmp-#{Process.pid}"
+          remove_entry(temporary)
+          Dir.mkdir_p(temporary)
+          copy_source_files(temporary)
+          File.rename(temporary, target)
+        end
+        yield("Staged #{@binary.name} source snapshot #{revision}.\n")
+      end
+    end
+  
+    module ValidateSource
+      private def validate_source : Nil
+        entrypoint = File.join(@checkout_path, @binary.target)
+        raise "#{@binary.name} source target not found: #{entrypoint}" unless
+          File.file?(entrypoint)
+        git = File.join(@checkout_path, ".git")
+        raise "#{@binary.name} source must be a Git working tree" unless
+          File.exists?(git)
+      end
+    end
+  
+    @binary : Alpine::Binary
+    @checkout_path : String
+    @staged_path : String
+    @refresh_checkout : Bool
+    
+    include Commands
+    include Checkout
+    include PrepareSource
+    include Revision
+    include SourceFiles
+    include Stage
+    include CopySource
+    include ValidateSource
+    
+    def initialize(
+      @binary : Alpine::Binary,
+      shared_path : String,
+      source_path : String? = nil
+    )
+      @refresh_checkout = source_path.nil?
+      @checkout_path = source_path ? File.expand_path(source_path) :
+        File.join(Alpine::Run.state_directory, "sources", @binary.name)
+      @staged_path = File.join(
+        File.expand_path(shared_path), "alpine", "bin", "sources",
+        @binary.name
+      )
+    end
+    
+    def update(&on_output : String ->) : String
+      prepare_source(&on_output)
+      revision = current_revision
+      stage_source(revision, &on_output)
+      revision
+    end
+  end
+
+  class BinaryUpdater
+    module StagedBinary
+      private def staged_binary(
+        binary : Alpine::Binary,
+        revision : String
+      ) : Alpine::Binary
+        path = "/mnt/shared/alpine/bin/sources/#{binary.name}/#{revision}"
+        Alpine::Binary.new(
+          name: binary.name, repository: binary.repository,
+          revision: revision, target: binary.target,
+          install_path: binary.install_path, branch: binary.branch,
+          shards: binary.shards, packages: binary.packages,
+          source_path: path
+        )
+      end
+    end
+  
+    module Update
+      def update(
+        binary : Alpine::Binary,
+        source_path : String? = nil,
+        &on_output : Symbol, String ->
+      ) : String
+        source = BinarySourceUpdater.new(binary, @shared_path, source_path)
+        revision = source.update do |chunk|
+          on_output.call(:stdout, chunk)
+        end
+        build = staged_binary(binary, revision)
+        builder = BinaryBuilder.new(build, @package_cache)
+        @guest_agent.execute_streaming(
+          builder.command, 1800.seconds, &on_output
+        )
+        revision
+      end
+    end
+  
+    @guest_agent : Alpine::Agent::Bootstrap::GuestAgent
+    @package_cache : Alpine::PackageCache?
+    @shared_path : String
+    include Update
+    include StagedBinary
+    
+    def initialize(
+      @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
+      @package_cache : Alpine::PackageCache?,
+      @shared_path : String
+    )
+    end
+  end
+
   module CLI
     def self.run(arguments : Array(String) = ARGV.dup) : Nil
       args = arguments.dup
       command = args.shift?
-
+    
       case command
       when "boot"
         Act::Boot.new(args).run
@@ -1211,6 +1463,7 @@ module Alpine
         exit 1
       end
     end
+  
     class Act
       getter arguments : Array(String)
       
@@ -1297,9 +1550,8 @@ module Alpine
               path.starts_with?("~/")
             File.expand_path(path)
           end
-          
         end
-
+      
         module Paths
           private def resolve_paths(agent) : Tuple(String, String)
             path = @arguments.first?
@@ -1316,7 +1568,6 @@ module Alpine
             end
             {config, destination}
           end
-          
         end
       
         include ConfigPath
@@ -1346,184 +1597,193 @@ module Alpine
     end
   end
 
-  class ISOSourceUpdater
-    module Checkout
-      private def checkout(&on_output : String ->) : Nil
-        if Dir.exists?(@checkout_path)
-          git = File.join(@checkout_path, ".git")
-          raise "Managed alpine.iso checkout is invalid" unless
-            Dir.exists?(git)
-          fetch = [
-            "-C", @checkout_path, "fetch", "--depth", "1",
-            "origin", SOURCE_BRANCH,
-          ]
-          run_command("git", fetch, @checkout_path, &on_output)
-          reset = ["-C", @checkout_path, "reset", "--hard", "FETCH_HEAD"]
-          run_command("git", reset, @checkout_path, &on_output)
-        else
-          clone = [
-            "clone", "--depth", "1", "--single-branch",
-            "--branch", SOURCE_BRANCH, SOURCE_REPOSITORY,
-            @checkout_path,
-          ]
-          run_command("git", clone, nil, &on_output)
-        end
+  class CMDD
+    SOURCE_REPOSITORY = "https://github.com/ch1c0t/cmdd.git"
+    SOURCE_REVISION = "ad4b7233c0f52abfed0d37cfc1f3cf8bed5e1adf"
+    
+    BINARY = Alpine::Binary.new(
+      name: "cmdd",
+      repository: SOURCE_REPOSITORY,
+      revision: SOURCE_REVISION,
+      target: "src/bin/cmdd.cr",
+      install_path: "/usr/local/bin/cmdd",
+      shards: true,
+      packages: %w(pcre2-static yaml-static)
+    )
+  end
+
+  class CMDDBuildWindow
+    SESSION = "=alpine"
+    NAME = "cmdd-build"
+    
+    def initialize(@path : String, @tmux_command : String = "tmux"); end
+    
+    def start : Nil
+      target = existing_target
+      command = "exec tail -f -n +1 -- #{shell_quote(@path)}"
+      args = target ? ["respawn-window", "-k", "-t", target, command] :
+        ["new-window", "-d", "-t", SESSION, "-n", NAME, command]
+      status = Process.run(@tmux_command, args,
+        output: Process::Redirect::Close,
+        error: Process::Redirect::Close)
+      unless status.success?
+        Log.warn { "Failed to start cmdd build log window" }
       end
+    rescue error
+      Log.warn { "Failed to start cmdd build log window: #{error}" }
     end
-    module Commands
-      private def run_command(
-        name : String,
-        arguments : Array(String),
-        chdir : String?,
-        &on_output : String ->
-      ) : Nil
-        output = IO::Memory.new
-        status = Process.run(
-          name, arguments, chdir: chdir,
-          output: output, error: output
-        )
-        result = output.to_s
-        yield(result) unless result.empty?
-        unless status.success?
-          message = "#{name} failed with exit code #{status.exit_code}"
-          raise "#{message}: #{result}" unless result.empty?
-          raise message
-        end
+    
+    private def existing_target : String?
+      output = IO::Memory.new
+      Process.run(@tmux_command, ["list-windows", "-t", SESSION,
+        "-F", "\#{window_id}|\#{window_name}"],
+        output: output, error: Process::Redirect::Close)
+      line = output.to_s.lines.find do |entry|
+        entry.chomp.split("|", 2).last? == NAME
       end
+      line.try { |entry| "#{SESSION}:#{entry.chomp.split("|", 2).first}" }
     end
-    module CopySource
-      private def copy_source_files(destination : String) : Nil
-        source_files.each do |source|
-          relative = source.sub("#{@checkout_path}/", "")
-          target = File.join(destination, relative)
-          Dir.mkdir_p(File.dirname(target))
-          File.copy(source, target)
-        end
-      end
-      private def remove_entry(path : String) : Nil
-        if File.symlink?(path) || File.file?(path)
-          File.delete(path)
-        elsif Dir.exists?(path)
-          Dir.children(path).each do |entry|
-            remove_entry(File.join(path, entry))
-          end
-          Dir.delete(path)
-        end
-      end
-    end
-    module PrepareSource
-      private def prepare_source(
-        &on_output : String ->
-      ) : Nil
-        if @refresh_checkout
-          Dir.mkdir_p(File.dirname(@checkout_path))
-          yield("Refreshing alpine.iso main branch...\n")
-          checkout(&on_output)
-        else
-          yield("Using local alpine.iso working tree...\n")
-        end
-        validate_source
-      end
-    end
-    module Revision
-      private def current_revision : String
-        content = String.build do |buffer|
-          source_files.each do |path|
-            buffer << path.sub("#{@checkout_path}/", "") << '\0'
-            buffer << File.read(path) << '\0'
-          end
-        end
-        Digest::SHA256.hexdigest(content)[0, 40]
-      end
-    end
-    module SourceFiles
-      private def source_files : Array(String)
-        files = [] of String
-        collect_source_files(@checkout_path, files)
-        files.sort
-      end
-      private def collect_source_files(
-        directory : String,
-        files : Array(String)
-      ) : Nil
-        Dir.children(directory).sort.each do |entry|
-          next if entry == ".git"
-          path = File.join(directory, entry)
-          if Dir.exists?(path)
-            collect_source_files(path, files)
-          elsif File.file?(path)
-            files << path
-          end
-        end
-      end
-    end
-    module Stage
-      private def stage_source(
-        revision : String,
-        &on_output : String ->
-      ) : Nil
-        Dir.mkdir_p(@staged_path)
-        target = File.join(@staged_path, revision)
-        unless Dir.exists?(target)
-          temporary = "#{target}.tmp-#{Process.pid}"
-          remove_entry(temporary)
-          Dir.mkdir_p(temporary)
-          copy_source_files(temporary)
-          File.rename(temporary, target)
-        end
-        revision_file = File.join(File.dirname(@staged_path), "revision")
-        marker = "#{revision_file}.tmp-#{Process.pid}"
-        File.write(marker, "#{revision}\n")
-        File.rename(marker, revision_file)
-        message = "Staged source snapshot #{revision} for "
-        message += "guest-side compilation.\n"
-        yield(message)
-      end
-    end
-    module ValidateSource
-      private def validate_source : Nil
-        source = File.join(@checkout_path, "src/bin/alpine.iso.cr")
-        raise "alpine.iso source tree not found at #{@checkout_path}" unless
-          File.file?(source)
-        git = File.join(@checkout_path, ".git")
-        raise "alpine.iso source must be a Git working tree" unless
-          File.exists?(git)
-      end
-    end
-    SOURCE_REPOSITORY =
-      "https://github.com/ch1c0t/alpine.iso.git"
-    SOURCE_BRANCH = "main"
-    @checkout_path : String
-    @staged_path : String
-    @refresh_checkout : Bool
-    include Commands
-    include Checkout
-    include PrepareSource
-    include Revision
-    include SourceFiles
-    include Stage
-    include CopySource
-    include ValidateSource
-    def initialize(shared_path : String, source_path : String? = nil)
-      @refresh_checkout = source_path.nil?
-      @checkout_path = if source_path
-        File.expand_path(source_path)
-      else
-        File.join(
-          Alpine::Run.state_directory, "sources", "alpine.iso"
-        )
-      end
-      @staged_path = File.join(
-        File.expand_path(shared_path), "alpine.iso", "sources"
-      )
-    end
-    def update(&on_output : String ->) : String
-      prepare_source(&on_output)
-      revision = current_revision
-      stage_source(revision, &on_output)
-      revision
+    
+    private def shell_quote(value : String) : String
+      "'" + value.gsub("'", "'\\''") + "'"
     end
   end
+
+  class GuestConsole
+    module CommandErrors
+      def command_error?(text : String) : Bool
+        messages = [
+          "error:", "not found", "no such file or directory",
+          "does not exist", "not a mountpoint", "not a mount point",
+          "permission denied", "operation not permitted", "failed",
+          "unable to", "can't ", "cannot ",
+        ]
+        normalized = text.downcase
+        messages.any? { |message| normalized.includes?(message) }
+      end
+    end
+  
+    module Font
+      def font_path(height : Int32) : String
+        unless FONT_HEIGHTS.includes?(height)
+          available = FONT_HEIGHTS.map(&.to_s).join(", ")
+          message = "Unsupported font height #{height}px. "
+          message += "Available heights: #{available}."
+          raise ArgumentError.new(message)
+        end
+        "/usr/share/consolefonts/ter-1#{height}n.psf.gz"
+      end
+    end
+  
+    module Keyboard
+      def keycodes(character : Char) : Array(String)
+        case character
+        when 'a'..'z', '0'..'9' then [character.to_s]
+        when ' ' then ["spc"]
+        when '-' then ["minus"]
+        when '_' then ["shift", "minus"]
+        when '/' then ["slash"]
+        when '.' then ["dot"]
+        when '=' then ["equal"]
+        else
+          raise ArgumentError.new(
+            "Unsupported guest-console character: #{character.inspect}"
+          )
+        end
+      end
+      
+      def input_timeout(command : String) : Time::Span
+        command.size.seconds
+      end
+    end
+  
+    module Output
+      def command_output(text : String) : String
+        lines = text.lines
+        prompt_index = lines.rindex do |candidate|
+          normalized = normalized_line(candidate)
+          normalized.includes?("localhost") && normalized.ends_with?("#")
+        end
+        return "" unless prompt_index
+      
+        command_index = lines[0...prompt_index].rindex do |candidate|
+          normalized = normalized_line(candidate)
+          is_command = normalized.includes?("localhost")
+          is_command &&
+            normalized.includes?("#") &&
+            !normalized.ends_with?("#")
+        end
+        return "" unless command_index
+      
+        lines[(command_index + 1)...prompt_index].join("\n").strip
+      end
+    end
+  
+    module Prompt
+      private def normalized_line(line : String) : String
+        line.downcase.gsub(/\s+/, "").gsub(/[_█▏▎▌]+$/, "")
+      end
+      
+      def prompt?(text : String) : Bool
+        line = text.lines.reverse_each
+          .map { |candidate| normalized_line(candidate) }
+          .find { |candidate| !candidate.empty? }
+        !!(line && line.includes?("localhost") && line.ends_with?("#"))
+      end
+      
+      def command_complete?(text : String) : Bool
+        prompt?(text)
+      end
+    end
+  
+    FONT_HEIGHTS = [12, 14, 16, 18, 20, 22, 24, 28, 32] of Int32
+    
+    extend Font
+    extend Keyboard
+    extend CommandErrors
+    extend Prompt
+    extend Output
+  end
+
+  class ISOBuildWindow
+    SESSION = "=alpine"
+    NAME = "iso-build"
+    
+    def initialize(
+      @path : String,
+      @tmux_command : String = "tmux",
+      @name : String = NAME
+    ); end
+    
+    def start : Nil
+      target = existing_target
+      command = "exec tail -f -n +1 -- #{shell_quote(@path)}"
+      args = target ? ["respawn-window", "-k", "-t", target, command] :
+        ["new-window", "-d", "-t", SESSION, "-n", @name, command]
+      status = Process.run(@tmux_command, args,
+        output: Process::Redirect::Close,
+        error: Process::Redirect::Close)
+      Log.warn { "Failed to start #{@name} window" } unless status.success?
+    rescue error
+      Log.warn { "Failed to start #{@name} window: #{error}" }
+    end
+    
+    private def existing_target : String?
+      output = IO::Memory.new
+      Process.run(@tmux_command, ["list-windows", "-t", SESSION,
+        "-F", "\#{window_id}|\#{window_name}"],
+        output: output, error: Process::Redirect::Close)
+      line = output.to_s.lines.find do |entry|
+        entry.chomp.split("|", 2).last? == @name
+      end
+      line.try { |entry| "#{SESSION}:#{entry.chomp.split("|", 2).first}" }
+    end
+    
+    private def shell_quote(value : String) : String
+      "'" + value.gsub("'", "'\\''") + "'"
+    end
+  end
+
   class ISOProvisioner
     module BuilderTools
       private def apk_add_command(packages : Array(String)) : String
@@ -1592,52 +1852,11 @@ module Alpine
     end
   
     module InstallBinary
-
       private def install_builder_command : String
-        (staged_source_builder || @binary_builder).command
-      end
-
-      private def staged_source_builder : Alpine::BinaryBuilder?
-        revision_file = File.join(@shared_path, "alpine.iso", "revision")
-        return nil unless File.file?(revision_file)
-
-        revision = File.read(revision_file).strip
-        valid_revision = /\A[0-9a-f]{40}\z/
-        raise "Invalid staged alpine.iso source revision" unless
-          revision.matches?(valid_revision)
-
-        source = File.join(
-          @shared_path, "alpine.iso", "sources", revision
-        )
-        entrypoint = File.join(source, "src", "bin", "alpine.iso.cr")
-        raise "Staged alpine.iso source is incomplete: #{source}" unless
-          File.file?(entrypoint)
-
-        binary = Alpine::Binary.new(
-          name: BINARY.name,
-          repository: BINARY.repository,
-          revision: revision,
-          target: BINARY.target,
-          install_path: BINARY.install_path,
-          shards: BINARY.shards,
-          packages: BINARY.packages,
-          source_path: "/mnt/shared/alpine.iso/sources/#{revision}"
-        )
-        Alpine::BinaryBuilder.new(binary, @package_cache)
+        @binary_builder.command
       end
     end
-
-    module BuildExecutable
-
-      def install_builder(
-        &on_output : Symbol, String ->
-      ) : Nil
-        @guest_agent.execute_streaming(
-          install_builder_command, 1800.seconds, &on_output
-        )
-      end
-    end
-
+  
     module StageOutput
       def build_to_shared(
         config_path : String,
@@ -1713,12 +1932,11 @@ module Alpine
     @binary_builder : Alpine::BinaryBuilder
     
     include ConfigTransfer
-    include InstallBinary
-    include BuildExecutable
     include Execution
     include StageOutput
     include BuilderTools
     include StagedBuild
+    include InstallBinary
     
     def initialize(
       @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
@@ -1938,8 +2156,6 @@ module Alpine
         end
         false
       end
-      
-      
     end
   
     module TimestampedFilename
@@ -1949,7 +2165,6 @@ module Alpine
         timestamp = now.to_utc.to_s("%Y%m%dT%H%M%SZ")
         "alpine-#{timestamp}-#{suffix}.iso"
       end
-      
     end
   
     DEFAULT_OUTPUT_DIR = "~/Downloads/ISOs"
@@ -2071,6 +2286,37 @@ module Alpine
 
   class REPL
     module Commands
+      module Binary
+        private def register_binary(repl) : Nil
+          repl.on_command("binary") do |context, arguments|
+            action = arguments.shift?
+            case action
+            when "list"
+              raise ArgumentError.new("Usage: binary list") unless
+                arguments.empty?
+              @agent.binary_definitions.each do |binary|
+                context.puts(binary.name)
+              end
+            when "update"
+              update_binary_command(context, arguments)
+            else
+              raise ArgumentError.new(
+                "Usage: binary list | binary update NAME [SOURCE_PATH]"
+              )
+            end
+          end
+        end
+        
+        private def register_cmdd_update(repl) : Nil
+          repl.on_command("cmdd") do |context, arguments|
+            action = arguments.shift?
+            raise ArgumentError.new("Usage: cmdd update [SOURCE_PATH]") unless
+              action == "update"
+            update_binary_command(context, arguments, "cmdd")
+          end
+        end
+      end
+    
       module Bootstrap
         private def register_bootstrap(repl) : Nil
           repl.on_command("bootstrap") do |context, arguments|
@@ -2125,7 +2371,6 @@ module Alpine
       end
     
       module ISO
-
         private def register_iso(repl) : Nil
           repl.on_command("iso") do |context, arguments|
             action = arguments.shift?
@@ -2135,19 +2380,7 @@ module Alpine
             when "build"
               build_iso(context, arguments)
             when "update"
-              unless arguments.size <= 1
-                raise ArgumentError.new("Usage: iso update [SOURCE_PATH]")
-              end
-              ensure_iso_guest
-              context.puts("Updating alpine.iso source on the host...")
-              revision = @agent.update_iso_source(
-                arguments.first?
-              ) do |_stream, chunk|
-                context.write(chunk)
-              end
-              context.puts(
-                "Built and installed alpine.iso #{revision} in Alpine guest."
-              )
+              update_binary_command(context, arguments, "alpine.iso")
             else
               usage = "Usage: iso update | "
               usage += "iso validate CONFIG.yml | "
@@ -2156,13 +2389,12 @@ module Alpine
             end
           end
         end
+        
         private def ensure_iso_guest : Nil
-          return if @agent.guest_provisioned?
-          message = "Guest bootstrap is running; retry when it finishes"
-          raise message unless @agent.bootstrap
+          ensure_binary_guest
         end
       end
-
+    
       module ISOBuild
         private def build_iso(context, arguments) : Nil
           path = iso_config_path(arguments)
@@ -2178,6 +2410,9 @@ module Alpine
             "Follow its output with: tmux select-window -t alpine:iso-build"
           )
         end
+      end
+    
+      module ISOUpdate
       end
     
       module ISOValidation
@@ -2215,12 +2450,38 @@ module Alpine
         end
       end
     
+      module UpdateBinary
+        private def update_binary_command(
+          context, arguments, name : String? = nil
+        ) : Nil
+          name ||= arguments.shift?
+          raise ArgumentError.new("Binary name required") unless name
+          unless arguments.size <= 1
+            raise ArgumentError.new("Usage: binary update NAME [SOURCE_PATH]")
+          end
+          ensure_binary_guest
+          context.puts("Updating #{name} source on the host...")
+          revision = @agent.update_binary(
+            name, arguments.first?
+          ) { |_stream, chunk| context.write(chunk) }
+          context.puts("Built and installed #{name} #{revision} in Alpine guest.")
+        end
+        
+        private def ensure_binary_guest : Nil
+          return if @agent.guest_provisioned?
+          message = "Guest bootstrap is running; retry when it finishes"
+          raise message unless @agent.bootstrap
+        end
+      end
+    
       include OCR
       include Bootstrap
       include Font
       include ISO
       include ISOValidation
       include ISOBuild
+      include Binary
+      include UpdateBinary
       
       def initialize(
         @agent : Agent,
@@ -2238,6 +2499,8 @@ module Alpine
         register_bootstrap(repl)
         register_font(repl)
         register_iso(repl)
+        register_binary(repl)
+        register_cmdd_update(repl)
       end
     end
   
@@ -2260,6 +2523,9 @@ module Alpine
         return ENV["TMUX"]?.nil? if mkiso
         focus?
       end
+    end
+  
+    module ISOUpdate
     end
   
     module Lifecycle
