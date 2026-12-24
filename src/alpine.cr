@@ -852,12 +852,14 @@ module Alpine
 
       def update_iso_source(
         source_path : String? = nil,
-        &on_output : String ->
+        &on_output : Symbol, String ->
       ) : String
         updater = Alpine::ISOSourceUpdater.new(
           @vm.shared_path, source_path
         )
-        updater.update(&on_output)
+        revision = updater.update { |output| yield(:stdout, output) }
+        @iso_provisioner.install_builder(&on_output)
+        revision
       end
     end
 
@@ -1195,7 +1197,7 @@ module Alpine
     def self.run(arguments : Array(String) = ARGV.dup) : Nil
       args = arguments.dup
       command = args.shift?
-    
+
       case command
       when "boot"
         Act::Boot.new(args).run
@@ -1203,16 +1205,12 @@ module Alpine
         Act::CMDD.new(args).run
       when "mkiso"
         Act::MKISO.new(args).run
-      when "repl"
-        raise ArgumentError.new("Usage: alpine.agent repl") unless args.empty?
-        HostREPL.new.run
       else
-        STDERR.puts "Usage: alpine.agent boot | cmdd | mkiso [PATH] | repl"
+        STDERR.puts "Usage: alpine.agent boot | cmdd | mkiso [PATH]"
         STDERR.puts "       alpine.agent --help | --version"
         exit 1
       end
     end
-  
     class Act
       getter arguments : Array(String)
       
@@ -1526,209 +1524,6 @@ module Alpine
       revision
     end
   end
-  class HostREPL
-    SESSION = "alpine-host"
-    FOCUS_ENV = "ALPINE_AGENT_REPL_FOCUS"
-    
-    module Commands
-
-      private def register_commands(repl) : Nil
-        repl.on_command("iso") do |context, arguments|
-          action = arguments.shift?
-          unless action == "update" && arguments.size <= 1
-            raise ArgumentError.new("Usage: iso update [SOURCE_PATH]")
-          end
-          context.puts("Updating alpine.iso source on the host...")
-          updater = Alpine::ISOSourceUpdater.new(
-            @shared_path, arguments.first?
-          )
-          revision = updater.update do |output|
-            context.write(output)
-          end
-          context.puts(
-            "Staged alpine.iso source #{revision} for guest-side compilation."
-          )
-        end
-      end
-    end
-
-    module Lifecycle
-      def run : Nil
-        Signal::INT.trap { stop; exit }
-        Signal::TERM.trap { stop; exit }
-        focus = ENV.fetch(FOCUS_ENV, "true").downcase != "false"
-        begin
-          @definition.start(focus: focus)
-          @started = true
-          @definition.serve
-        ensure
-          stop
-        end
-      end
-      
-      def stop : Nil
-        return if @stopped
-        @stopped = true
-        @definition.stop if @started
-      end
-    end
-    
-    @shared_path : String
-    @definition : TmuxREPL::Definition
-    @started = false
-    @stopped = false
-    
-    include Commands
-    include Lifecycle
-    
-    def self.shared_path : String
-      File.exists?("./shared") ? "./shared/" :
-        "#{ENV["HOME"]}/shared/"
-    end
-    
-    def initialize
-      @shared_path = self.class.shared_path
-      @definition = TmuxREPL.define(SESSION) do |repl|
-        register_commands(repl)
-      end
-    end
-  end
-  
-  class GuestConsole
-    module CommandErrors
-      def command_error?(text : String) : Bool
-        messages = [
-          "error:", "not found", "no such file or directory",
-          "does not exist", "not a mountpoint", "not a mount point",
-          "permission denied", "operation not permitted", "failed",
-          "unable to", "can't ", "cannot ",
-        ]
-        normalized = text.downcase
-        messages.any? { |message| normalized.includes?(message) }
-      end
-    end
-  
-    module Font
-      def font_path(height : Int32) : String
-        unless FONT_HEIGHTS.includes?(height)
-          available = FONT_HEIGHTS.map(&.to_s).join(", ")
-          message = "Unsupported font height #{height}px. "
-          message += "Available heights: #{available}."
-          raise ArgumentError.new(message)
-        end
-        "/usr/share/consolefonts/ter-1#{height}n.psf.gz"
-      end
-    end
-  
-    module Keyboard
-      def keycodes(character : Char) : Array(String)
-        case character
-        when 'a'..'z', '0'..'9' then [character.to_s]
-        when ' ' then ["spc"]
-        when '-' then ["minus"]
-        when '_' then ["shift", "minus"]
-        when '/' then ["slash"]
-        when '.' then ["dot"]
-        when '=' then ["equal"]
-        else
-          raise ArgumentError.new(
-            "Unsupported guest-console character: #{character.inspect}"
-          )
-        end
-      end
-      
-      def input_timeout(command : String) : Time::Span
-        command.size.seconds
-      end
-    end
-  
-    module Output
-      def command_output(text : String) : String
-        lines = text.lines
-        prompt_index = lines.rindex do |candidate|
-          normalized = normalized_line(candidate)
-          normalized.includes?("localhost") && normalized.ends_with?("#")
-        end
-        return "" unless prompt_index
-      
-        command_index = lines[0...prompt_index].rindex do |candidate|
-          normalized = normalized_line(candidate)
-          is_command = normalized.includes?("localhost")
-          is_command &&
-            normalized.includes?("#") &&
-            !normalized.ends_with?("#")
-        end
-        return "" unless command_index
-      
-        lines[(command_index + 1)...prompt_index].join("\n").strip
-      end
-    end
-  
-    module Prompt
-      private def normalized_line(line : String) : String
-        line.downcase.gsub(/\s+/, "").gsub(/[_█▏▎▌]+$/, "")
-      end
-      
-      def prompt?(text : String) : Bool
-        line = text.lines.reverse_each
-          .map { |candidate| normalized_line(candidate) }
-          .find { |candidate| !candidate.empty? }
-        !!(line && line.includes?("localhost") && line.ends_with?("#"))
-      end
-      
-      def command_complete?(text : String) : Bool
-        prompt?(text)
-      end
-    end
-  
-    FONT_HEIGHTS = [12, 14, 16, 18, 20, 22, 24, 28, 32] of Int32
-    
-    extend Font
-    extend Keyboard
-    extend CommandErrors
-    extend Prompt
-    extend Output
-  end
-
-  class ISOBuildWindow
-    SESSION = "=alpine"
-    NAME = "iso-build"
-    
-    def initialize(
-      @path : String,
-      @tmux_command : String = "tmux",
-      @name : String = NAME
-    ); end
-    
-    def start : Nil
-      target = existing_target
-      command = "exec tail -f -n +1 -- #{shell_quote(@path)}"
-      args = target ? ["respawn-window", "-k", "-t", target, command] :
-        ["new-window", "-d", "-t", SESSION, "-n", @name, command]
-      status = Process.run(@tmux_command, args,
-        output: Process::Redirect::Close,
-        error: Process::Redirect::Close)
-      Log.warn { "Failed to start #{@name} window" } unless status.success?
-    rescue error
-      Log.warn { "Failed to start #{@name} window: #{error}" }
-    end
-    
-    private def existing_target : String?
-      output = IO::Memory.new
-      Process.run(@tmux_command, ["list-windows", "-t", SESSION,
-        "-F", "\#{window_id}|\#{window_name}"],
-        output: output, error: Process::Redirect::Close)
-      line = output.to_s.lines.find do |entry|
-        entry.chomp.split("|", 2).last? == @name
-      end
-      line.try { |entry| "#{SESSION}:#{entry.chomp.split("|", 2).first}" }
-    end
-    
-    private def shell_quote(value : String) : String
-      "'" + value.gsub("'", "'\\''") + "'"
-    end
-  end
-
   class ISOProvisioner
     module BuilderTools
       private def apk_add_command(packages : Array(String)) : String
@@ -1832,6 +1627,17 @@ module Alpine
       end
     end
 
+    module BuildExecutable
+
+      def install_builder(
+        &on_output : Symbol, String ->
+      ) : Nil
+        @guest_agent.execute_streaming(
+          install_builder_command, 1800.seconds, &on_output
+        )
+      end
+    end
+
     module StageOutput
       def build_to_shared(
         config_path : String,
@@ -1908,6 +1714,7 @@ module Alpine
     
     include ConfigTransfer
     include InstallBinary
+    include BuildExecutable
     include Execution
     include StageOutput
     include BuilderTools
@@ -2331,12 +2138,15 @@ module Alpine
               unless arguments.size <= 1
                 raise ArgumentError.new("Usage: iso update [SOURCE_PATH]")
               end
+              ensure_iso_guest
               context.puts("Updating alpine.iso source on the host...")
-              revision = @agent.update_iso_source(arguments.first?) do |output|
-                context.write(output)
+              revision = @agent.update_iso_source(
+                arguments.first?
+              ) do |_stream, chunk|
+                context.write(chunk)
               end
               context.puts(
-                "Staged alpine.iso source #{revision} for guest-side compilation."
+                "Built and installed alpine.iso #{revision} in Alpine guest."
               )
             else
               usage = "Usage: iso update | "
@@ -2346,11 +2156,9 @@ module Alpine
             end
           end
         end
-
         private def ensure_iso_guest : Nil
           return if @agent.guest_provisioned?
-          message = "Guest provisioning is already running; "
-          message += "retry when it completes"
+          message = "Guest bootstrap is running; retry when it finishes"
           raise message unless @agent.bootstrap
         end
       end

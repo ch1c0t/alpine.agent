@@ -11,12 +11,15 @@ private def register_iso(repl) : Nil
       unless arguments.size <= 1
         raise ArgumentError.new("Usage: iso update [SOURCE_PATH]")
       end
+      ensure_iso_guest
       context.puts("Updating alpine.iso source on the host...")
-      revision = @agent.update_iso_source(arguments.first?) do |output|
-        context.write(output)
+      revision = @agent.update_iso_source(
+        arguments.first?
+      ) do |_stream, chunk|
+        context.write(chunk)
       end
       context.puts(
-        "Staged alpine.iso source #{revision} for guest-side compilation."
+        "Built and installed alpine.iso #{revision} in Alpine guest."
       )
     else
       usage = "Usage: iso update | "
@@ -26,10 +29,8 @@ private def register_iso(repl) : Nil
     end
   end
 end
-
 private def ensure_iso_guest : Nil
   return if @agent.guest_provisioned?
-  message = "Guest provisioning is already running; "
-  message += "retry when it completes"
+  message = "Guest bootstrap is running; retry when it finishes"
   raise message unless @agent.bootstrap
 end

@@ -18,9 +18,7 @@ describe Alpine::ISOProvisioner do
       events = [] of String
       guest = SpecSupport::GuestAgent.new(events)
       provisioner = Alpine::ISOProvisioner.new(guest, run, nil, shared)
-      config = File.join(directory, "iso.yml")
-      File.write(config, "iso:\n  filename: custom.iso\n")
-      provisioner.validate(config) { |_stream, _chunk| }
+      provisioner.install_builder { |_stream, _chunk| }
       command = events.join("\n")
       command.should contain("cp -R '/mnt/shared/alpine.iso/sources/")
       command.should contain("crystal build 'src/bin/alpine.iso.cr'")

@@ -26,15 +26,8 @@ bundle exec rake
 
 ## Run
 
-Start the host-only REPL without starting QEMU:
+Start the Alpine guest and its guest-connected host REPL:
 
-~~~sh
-./bin/alpine.agent repl
-~~~
-
-Run `iso update` in the `alpine-host` Tmux session.
-
-To start the Alpine guest and its full REPL:
 
 ~~~sh
 ./bin/alpine.agent boot
@@ -197,7 +190,7 @@ configured filename remains unchanged. Any other path selects the
 destination ISO filename; an existing directory or a path ending in /
 receives the configured or generated filename.
 
-mkiso starts the host REPL session before provisioning or building begins.
+mkiso starts the guest-connected host REPL before provisioning or building begins.
 When launched outside tmux, it attaches to that REPL. From an existing
 tmux client, it leaves the invoking pane focused; switch with
 `tmux switch-client -t alpine`. Concise stage updates appear there,
@@ -229,24 +222,20 @@ for that boot-time configuration after QEMU Guest Agent connects. If absent,
 it refreshes APK indexes when either package is missing, installs
 `font-terminus` and `kbd`, and runs `setfont` for the current boot.
 
-The standalone host REPL is available without starting QEMU:
-`./bin/alpine.agent repl` opens the `alpine-host` Tmux session. Run
-`iso update` there to refresh the managed `alpine.iso` main checkout and
-stage a versioned source snapshot in the QEMU shared directory. Pass a local
-Git working tree to stage that tree instead, including uncommitted changes.
-This command does not create a VM, invoke QEMU Guest Agent, or compile the
-executable. The managed checkout lives under
-`~/.local/state/alpine.agent/sources/alpine.iso`; staged snapshots live under
-`shared/alpine.iso/sources/<snapshot-id>`, with the current snapshot ID in
-`shared/alpine.iso/revision`.
+The REPL started by `alpine.agent boot` controls the running guest.
+Run `iso update` there to refresh the managed `alpine.iso` main checkout
+on Debian and stage a versioned source snapshot in the QEMU shared directory.
+Pass a local Git working tree to stage that tree instead, including
+uncommitted changes. The command then invokes the guest-side compiler through
+QEMU Guest Agent and installs the resulting static executable in the current
+Alpine guest. There is no separate host-only REPL.
 
-The next guest-side `iso validate`, `iso build`, or `mkiso` operation
-detects the staged source and builds the static `alpine.iso` executable
-inside Alpine. The guest installs compiler dependencies through APK, verifies
-static linkage, and caches the result by source snapshot and guest
-architecture. The running guest checks the staged revision for each
-operation, so updating the source does not require restarting the VM. If the
-guest is stopped, the staged source is ready for its next boot.
+The managed checkout lives under
+`~/.local/state/alpine.agent/sources/alpine.iso`; staged snapshots live under
+`shared/alpine.iso/sources/<snapshot-id>`. The guest caches compiled
+executables by source snapshot and architecture, so an unchanged snapshot is
+reused while a new snapshot triggers compilation inside Alpine. Updating the
+source does not require restarting an already-running guest.
 
 The host needs Git, but does not need Crystal, `readelf`, or Crystal's static
 linking libraries for `iso update`. Without a path, it fetches `main`; with a

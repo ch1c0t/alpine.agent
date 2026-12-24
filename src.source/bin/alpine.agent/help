@@ -1,25 +1,21 @@
-alpine.agent boots an Alpine Linux guest or opens the host REPL.
+alpine.agent boots an Alpine guest and opens its host REPL.
 
 Usage:
-  alpine.agent repl
   alpine.agent boot
   alpine.agent cmdd [PATH_TO_YAML_FILE]
   alpine.agent mkiso [PATH]
   alpine.agent --help | --version
 
-repl starts the alpine-host Tmux session without creating a VM.
-Run "iso update" there to stage source for guest compilation.
-
-boot starts an Alpine guest and its full REPL.
+boot starts an Alpine guest and its guest-connected REPL.
 cmdd also installs cmdd; an optional YAML file supplies commands.
 mkiso builds an ISO in the guest and copies it to the host.
 
 Guest REPL:
-  iso update [SOURCE_PATH]   Stage source for guest-side compilation.
+  iso update [SOURCE_PATH]   Update source and build in the guest.
                                Optional local working tree.
   iso validate CONFIG.yml    Validate inside the guest.
   iso build CONFIG.yml       Build inside the guest.
 
 Set ALPINE_AGENT_REPL_FOCUS=false to keep the current Tmux client
-in its current pane. Switch to host REPL with:
-  tmux switch-client -t alpine-host
+in its current pane. Switch to the REPL with:
+  tmux switch-client -t alpine
