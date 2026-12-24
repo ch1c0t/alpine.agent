@@ -7,7 +7,7 @@ private def validate! : Nil
   valid_sha = /\A[0-9a-f]{40}\z/
   raise ArgumentError.new("invalid source revision") unless
     revision.matches?(valid_sha)
-  valid_branch = /\A[A-Za-z0-9][A-Za-z0-9._\/-]*\z/
+  valid_branch = /\A[A-Za-z0-9][A-Za-z0-9._\/-]*\z/.matches?(branch)
   valid_branch &&= !branch.includes?("..")
   raise ArgumentError.new("invalid source branch") unless valid_branch
   if path = source_path
