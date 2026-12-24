@@ -19,7 +19,9 @@ describe Alpine::ISOProvisioner do
       provisioner.validate(config) { |_stream, _chunk| }
 
       command = events.join("\n")
-      command.should contain("if [ -s '/mnt/shared/alpine.iso/bin/alpine.iso' ]")
+      command.should contain(
+        "if [ -s '/mnt/shared/alpine.iso/bin/alpine.iso' ]"
+      )
       command.should contain("Using host-updated alpine.iso")
       command.should contain("cp '/mnt/shared/alpine.iso/bin/alpine.iso'")
     end
