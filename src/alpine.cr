@@ -2293,6 +2293,7 @@ module Alpine
       include Bootstrap
       include Font
       include ISO
+      include ISOUpdate
       include ISOValidation
       include ISOBuild
       
