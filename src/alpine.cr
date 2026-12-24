@@ -1599,7 +1599,7 @@ module Alpine
 
   class CMDD
     SOURCE_REPOSITORY = "https://github.com/ch1c0t/cmdd.git"
-    SOURCE_REVISION = "7b0351dd06edd1aa540d02d773731f5a1666e0bb"
+    SOURCE_REVISION = "b6348df393e94fef72904f0816e26c6f042a70c5"
     
     BINARY = Alpine::Binary.new(
       name: "cmdd",
