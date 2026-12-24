@@ -1,3 +1,4 @@
+
 require "spec"
 require "../../src/alpine"
 require "../support/bootstrap"
@@ -15,9 +16,7 @@ describe Alpine::ISOProvisioner do
       guest = SpecSupport::GuestAgent.new(events)
       builder = Alpine::ISOProvisioner.new(guest, run, nil, shared)
       output = [] of String
-
       builder.validate(source) { |_stream, chunk| output << chunk }
-
       relative = File.join("alpine", "iso", run.id, "config.yml")
       File.read(File.join(shared, relative)).should eq(content)
       command = events.last

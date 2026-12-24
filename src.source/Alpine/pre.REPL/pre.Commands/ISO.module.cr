@@ -6,8 +6,11 @@ private def register_iso(repl) : Nil
       validate_iso(context, arguments)
     when "build"
       build_iso(context, arguments)
+    when "update"
+      update_binary_command(context, arguments, "alpine.iso")
     else
-      usage = "Usage: iso validate CONFIG.yml | "
+      usage = "Usage: iso update | "
+      usage += "iso validate CONFIG.yml | "
       usage += "iso build CONFIG.yml"
       raise ArgumentError.new(usage)
     end
@@ -15,8 +18,5 @@ private def register_iso(repl) : Nil
 end
 
 private def ensure_iso_guest : Nil
-  return if @agent.guest_provisioned?
-  message = "Guest provisioning is already running; "
-  message += "retry when it completes"
-  raise message unless @agent.bootstrap
+  ensure_binary_guest
 end

@@ -7,9 +7,17 @@ private def validate! : Nil
   valid_sha = /\A[0-9a-f]{40}\z/
   raise ArgumentError.new("invalid source revision") unless
     revision.matches?(valid_sha)
+  valid_branch = /\A[A-Za-z0-9][A-Za-z0-9._\/-]*\z/.matches?(branch)
+  valid_branch &&= !branch.includes?("..")
+  raise ArgumentError.new("invalid source branch") unless valid_branch
+  if path = source_path
+    expected = "/mnt/shared/alpine/bin/sources/#{name}/#{revision}"
+    raise ArgumentError.new("invalid staged source path") unless
+      path == expected
+  end
   valid_target = /\Asrc\/[A-Za-z0-9._\/-]+\.cr\z/
   raise ArgumentError.new("invalid Crystal target") unless
-    target.matches?(valid_target) && !target.includes?("..")
+    valid_target.matches?(target) && !target.includes?("..")
   valid_path = install_path.starts_with?("/usr/local/bin/")
   raise ArgumentError.new("invalid installation path") unless
     valid_path && File.basename(install_path) == name

@@ -4,6 +4,8 @@ include Font
 include ISO
 include ISOValidation
 include ISOBuild
+include Binary
+include UpdateBinary
 
 def initialize(
   @agent : Agent,
@@ -21,4 +23,6 @@ private def register_commands(repl) : Nil
   register_bootstrap(repl)
   register_font(repl)
   register_iso(repl)
+  register_binary(repl)
+  register_cmdd_update(repl)
 end

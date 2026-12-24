@@ -28,6 +28,9 @@ def initialize
   @iso_provisioner = ISOProvisioner.new(
     guest_agent, @run, @package_cache, @vm.shared_path
   )
+  @binary_updater = BinaryUpdater.new(
+    guest_agent, @package_cache, @vm.shared_path
+  )
   @iso_build_mutex = Mutex.new
   @terminated = false
 end

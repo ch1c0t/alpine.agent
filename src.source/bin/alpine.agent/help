@@ -1,35 +1,23 @@
-alpine.agent boots an Alpine ISO or an installed virtual disk.
+alpine.agent boots an Alpine guest and opens its host REPL.
 
 Usage:
   alpine.agent boot
   alpine.agent cmdd [PATH_TO_YAML_FILE]
-  alpine.agent --help
-  alpine.agent --version
+  alpine.agent mkiso [PATH]
+  alpine.agent --help | --version
 
-boot performs the basic guest bootstrap and starts the host Tmux REPL.
-cmdd performs the same bootstrap, installs cmdd, and starts the REPL.
-When a YAML file is provided, its command list runs in the guest.
+boot starts an Alpine guest and its guest-connected REPL.
+cmdd also installs cmdd; an optional YAML file supplies commands.
+mkiso builds an ISO in the guest and copies it to the host.
 
-If an Alpine ISO exists in ~/Downloads/ISOs, boot it first.
-Otherwise, attach regular files from ./disks/ and boot from disk.
-The agent runs until the REPL session closes or Ctrl-C is pressed.
+Guest REPL:
+  binary list                 List configured guest binaries.
+  binary update NAME [PATH]   Stage, build, and install a binary.
+  iso update [SOURCE_PATH]    Alias for binary update alpine.iso.
+  cmdd update [SOURCE_PATH]   Alias for binary update cmdd.
+  iso validate CONFIG.yml     Validate inside the guest.
+  iso build CONFIG.yml        Build inside the guest.
 
-YAML command file:
-  A non-empty YAML sequence of shell-command strings, for example:
-    - apk update
-    - apk add curl
-    - curl -I https://example.com
-
-REPL:
-  iso validate CONFIG.yml
-    Transfer and validate the ISO configuration inside the Alpine guest.
-  iso build CONFIG.yml
-    Build an ISO in the Alpine guest; follow output
-    in the iso-build window.
-  ALPINE_AGENT_REPL_FOCUS=true|false (default: true)
-    true  Switch the current Tmux client to the REPL.
-    false Keep the client in the boot pane; switch with:
-          tmux switch-client -t alpine
-
-Logging:
-  XEPHYR_LOG_LEVEL=INFO|DEBUG|TRACE (default: INFO)
+Set ALPINE_AGENT_REPL_FOCUS=false to keep the current Tmux client
+in its current pane. Switch to the REPL with:
+  tmux switch-client -t alpine

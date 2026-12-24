@@ -26,6 +26,9 @@ bundle exec rake
 
 ## Run
 
+Start the Alpine guest and its guest-connected host REPL:
+
+
 ~~~sh
 ./bin/alpine.agent boot
 
@@ -187,7 +190,7 @@ configured filename remains unchanged. Any other path selects the
 destination ISO filename; an existing directory or a path ending in /
 receives the configured or generated filename.
 
-mkiso starts the host REPL session before provisioning or building begins.
+mkiso starts the guest-connected host REPL before provisioning or building begins.
 When launched outside tmux, it attaches to that REPL. From an existing
 tmux client, it leaves the invoking pane focused; switch with
 `tmux switch-client -t alpine`. Concise stage updates appear there,
@@ -219,16 +222,47 @@ for that boot-time configuration after QEMU Guest Agent connects. If absent,
 it refreshes APK indexes when either package is missing, installs
 `font-terminus` and `kbd`, and runs `setfont` for the current boot.
 
-The agent installs the pinned `alpine.iso` executable inside the guest. It
-builds a statically linked binary there and caches it by source revision and
-guest architecture. The builder compiles the committed generated Crystal
-sources from `src/` directly; it does not run Ruby, Bundler, or BGem, and
-`alpine.iso` has no Shards dependencies. The `cmdd` binary uses the same
-builder and runs `shards install` for its pinned Crystal dependencies.
-Both binaries are statically linked and verified before entering the shared
-cache. The ISO itself is built with Alpine's native `mkimage.sh`; Docker is
-not used. Native ISO build prerequisites are installed in the guest through
-APK, using the existing shared APK cache.
+The guest-connected REPL started by `alpine.agent boot` controls
+binaries installed in the running Alpine guest. Use the unified updater:
+
+~~~text
+binary list
+binary update alpine.iso
+binary update cmdd
+~~~
+
+Project aliases remain available:
+
+~~~text
+iso update
+iso update /path/to/alpine.iso
+cmdd update
+cmdd update /path/to/cmdd
+~~~
+
+The updater refreshes each project's configured Git branch on the host, or
+snapshots a supplied local Git working tree including uncommitted changes.
+It stages an immutable, content-fingerprinted source snapshot in the QEMU
+shared directory, then builds, verifies, caches, and atomically installs the
+static executable inside the already-running Alpine guest. No guest reboot
+is required. Updating a binary does not build an ISO image or execute a
+cmdd YAML workload.
+
+Source snapshots live under
+`shared/alpine/bin/sources/<binary>/<fingerprint>`; compiled binaries are
+cached separately under
+`shared/alpine/bin/<binary>/<fingerprint>/<architecture>`.
+The cache identity includes the source snapshot, branch, build definition,
+compiler version, guest architecture, and build format.
+
+Adding another project requires a `Binary` definition and a catalog entry.
+Project-specific build requirements remain in that definition; the common
+source updater and guest builder handle the shared lifecycle. The host needs
+Git, but not Crystal or the guest's static-linking toolchain.
+
+The ISO itself is still built inside the Alpine guest with Alpine's native
+`mkimage.sh`; Docker is not used. Native ISO build prerequisites are
+installed in the guest through APK, using the existing shared APK cache.
 
 The guest's root filesystem is diskless, so configure the ISO output and
 builder state under the shared mount to retain them after the VM stops. For
