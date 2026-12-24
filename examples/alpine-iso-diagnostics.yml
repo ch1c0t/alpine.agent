@@ -1,0 +1,73 @@
+# Run with:
+# ./bin/alpine.agent cmdd examples/alpine-iso-diagnostics.yml
+#
+# cmdd reports are retained on the host in:
+# shared/alpine/cmdd/<agent-run-id>/runs/<cmdd-run-id>/
+- |
+  echo "=== guest system ==="
+  cat /etc/alpine-release
+  uname -a
+  printf 'PWD=%s\nHOME=%s\n' "$PWD" "$HOME"
+  pwd -P || true
+  cat /proc/cmdline || true
+- |
+  echo "=== installed packages ==="
+  apk info -v qemu-guest-agent qemu-guest-agent-openrc || true
+  apk info -v alpine-base musl || true
+- |
+  echo "=== QGA service and runlevels ==="
+  rc-service qemu-guest-agent status 2>&1 || true
+  rc-update show | grep -E 'qemu-guest-agent|consolefont' || true
+  ls -l /etc/init.d/qemu-guest-agent /etc/runlevels/default/qemu-guest-agent /etc/conf.d/qemu-guest-agent 2>&1 || true
+- |
+  echo "=== QGA process and inherited working directory ==="
+  ps | grep '[q]emu-ga' || true
+  for pid in $(pidof qemu-ga 2>/dev/null); do
+    echo "PID=$pid"
+    grep -E '^(Name|State|PPid|Uid|Gid):' "/proc/$pid/status" || true
+    for entry in cwd exe fd/0 fd/1 fd/2; do
+      printf '%s: ' "$entry"
+      readlink "/proc/$pid/$entry" 2>&1 || true
+    done
+  done
+- |
+  echo "=== 9p shared mount and ISO config ==="
+  grep -E '9p|/mnt/shared' /proc/mounts || true
+  ls -ld /mnt/shared /mnt/shared/alpine /mnt/shared/alpine/iso 2>&1 || true
+  ls -la /mnt/shared/alpine/iso/output 2>&1 || true
+  ls -lt /mnt/shared/alpine/iso/*/config.yml 2>&1 | head -n 10 || true
+- |
+  echo "=== alpine.iso executable ==="
+  ls -l /usr/local/bin/alpine.iso
+  sha256sum /usr/local/bin/alpine.iso
+  /usr/local/bin/alpine.iso --version
+  status=$?
+  printf 'alpine.iso --version exit code: %s\n' "$status"
+- |
+  echo "=== alpine.iso with PWD unset ==="
+  unset PWD
+  printf 'PWD after unset: %s\n' "${PWD-<unset>}"
+  pwd -P || true
+  /usr/local/bin/alpine.iso --version
+  status=$?
+  printf 'version with PWD unset exit code: %s\n' "$status"
+- |
+  echo "=== alpine.iso from / ==="
+  (
+    cd /
+    printf 'working directory: '
+    pwd -P || true
+    /usr/local/bin/alpine.iso --version
+    printf 'version from / exit code: %s\n' "$?"
+  ) 2>&1 || true
+- |
+  echo "=== validate the most recent shared ISO config ==="
+  config="$(ls -t /mnt/shared/alpine/iso/*/config.yml 2>/dev/null | head -n 1)"
+  if [ -n "$config" ]; then
+    printf 'config: %s\n' "$config"
+    /usr/local/bin/alpine.iso validate "$config"
+    status=$?
+    printf 'validate exit code: %s\n' "$status"
+  else
+    echo "No shared ISO config.yml was found."
+  fi

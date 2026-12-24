@@ -1,5 +1,5 @@
 SOURCE_REPOSITORY = "https://github.com/ch1c0t/cmdd.git"
-SOURCE_REVISION = "0e76cd33b884bb85d0527191e85e8148076590c9"
+SOURCE_REVISION = "d33480cae0c40a03217612c60316790983b0e8a8"
 
 BINARY = Alpine::Binary.new(
   name: "cmdd",
