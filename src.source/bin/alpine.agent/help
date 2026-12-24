@@ -21,6 +21,8 @@ YAML command file:
     - curl -I https://example.com
 
 REPL:
+  iso update
+    Fetch and build alpine.iso on the host; no guest command is run.
   iso validate CONFIG.yml
     Transfer and validate the ISO configuration inside the Alpine guest.
   iso build CONFIG.yml

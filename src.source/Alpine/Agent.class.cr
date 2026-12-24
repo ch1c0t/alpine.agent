@@ -33,4 +33,5 @@ include ISOBuildExecution
 include ISOBuild
 include MKISO
 include ISOValidation
+include ISOUpdate
 include Terminate

@@ -219,16 +219,27 @@ for that boot-time configuration after QEMU Guest Agent connects. If absent,
 it refreshes APK indexes when either package is missing, installs
 `font-terminus` and `kbd`, and runs `setfont` for the current boot.
 
-The agent installs the pinned `alpine.iso` executable inside the guest. It
-builds a statically linked binary there and caches it by source revision and
-guest architecture. The builder compiles the committed generated Crystal
-sources from `src/` directly; it does not run Ruby, Bundler, or BGem, and
-`alpine.iso` has no Shards dependencies. The `cmdd` binary uses the same
-builder and runs `shards install` for its pinned Crystal dependencies.
-Both binaries are statically linked and verified before entering the shared
-cache. The ISO itself is built with Alpine's native `mkimage.sh`; Docker is
-not used. Native ISO build prerequisites are installed in the guest through
-APK, using the existing shared APK cache.
+The host REPL provides `iso update` to refresh the `alpine.iso` source
+checkout and build a statically linked executable on the host. It stages the
+binary in the QEMU shared directory, so changing `alpine.iso` no longer
+requires compiling its executable inside the guest. The command does not
+invoke QEMU Guest Agent or run a guest command. The next guest-side
+`iso validate`, `iso build`, or `mkiso` operation installs the staged
+executable before running it. The managed source checkout lives under
+`~/.local/state/alpine.agent/sources/alpine.iso`; the staged binary is at
+`shared/alpine.iso/bin/alpine.iso`.
+
+The host needs Git, Shards, Crystal, `readelf`, and the static libraries
+required by Crystal's `--static` build. `iso update` fetches the latest
+`main` branch, runs `shards install`, builds with
+`--release --static --no-debug`, and verifies the result has no ELF
+interpreter or dynamic library dependencies before replacing the staged
+binary. The guest retains a pinned source-build fallback when no host-built
+binary has been staged.
+
+The ISO itself is still built inside the Alpine guest with Alpine's native
+`mkimage.sh`; Docker is not used. Native ISO build prerequisites are
+installed in the guest through APK, using the existing shared APK cache.
 
 The guest's root filesystem is diskless, so configure the ISO output and
 builder state under the shared mount to retain them after the VM stops. For

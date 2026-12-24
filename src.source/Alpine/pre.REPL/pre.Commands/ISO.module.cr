@@ -6,6 +6,8 @@ private def register_iso(repl) : Nil
       validate_iso(context, arguments)
     when "build"
       build_iso(context, arguments)
+    when "update"
+      update_iso_builder(context, arguments)
     else
       usage = "Usage: iso validate CONFIG.yml | "
       usage += "iso build CONFIG.yml"

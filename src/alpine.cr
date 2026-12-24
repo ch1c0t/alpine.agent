@@ -848,6 +848,15 @@ module Alpine
       end
     end
   
+    module ISOUpdate
+      def update_iso_builder(
+        &on_output : String ->
+      ) : String
+        builder = Alpine::ISOSourceBuilder.new(@vm.shared_path)
+        builder.update(&on_output)
+      end
+    end
+    
     module Terminate
       def terminate : Bool
         return true if @terminated
@@ -905,6 +914,7 @@ module Alpine
     include ISOBuild
     include MKISO
     include ISOValidation
+    include ISOUpdate
     include Terminate
   end
 
@@ -1314,6 +1324,127 @@ module Alpine
     end
   end
 
+  class ISOSourceBuilder
+    SOURCE_REPOSITORY =
+      "https://github.com/ch1c0t/alpine.iso.git"
+    SOURCE_BRANCH = "main"
+    
+    module Commands
+      private def run_command(
+        name : String,
+        arguments : Array(String),
+        chdir : String?,
+        &on_output : String ->
+      ) : Nil
+        output = IO::Memory.new
+        status = Process.run(
+          name, arguments, chdir: chdir,
+          output: output, error: output
+        )
+        result = output.to_s
+        yield(result) unless result.empty?
+        unless status.success?
+          message = "#{name} failed with exit code #{status.exit_code}"
+          raise "#{message}: #{result}" unless result.empty?
+          raise message
+        end
+      end
+      
+      private def capture_command(name, arguments) : String
+        output = IO::Memory.new
+        status = Process.run(
+          name, arguments, chdir: @checkout_path,
+          output: output, error: output
+        )
+        result = output.to_s.strip
+        raise "#{name} failed: #{result}" unless status.success?
+        result
+      end
+    end
+    
+    module Checkout
+      private def checkout(&on_output : String ->) : Nil
+        if Dir.exists?(@checkout_path)
+          git = File.join(@checkout_path, ".git")
+          raise "Managed alpine.iso checkout is invalid" unless
+            Dir.exists?(git)
+          fetch = [
+            "-C", @checkout_path, "fetch", "--depth", "1",
+            "origin", SOURCE_BRANCH,
+          ]
+          run_command("git", fetch, @checkout_path, &on_output)
+          reset = ["-C", @checkout_path, "reset", "--hard", "FETCH_HEAD"]
+          run_command("git", reset, @checkout_path, &on_output)
+        else
+          clone = [
+            "clone", "--depth", "1", "--single-branch",
+            "--branch", SOURCE_BRANCH, SOURCE_REPOSITORY,
+            @checkout_path,
+          ]
+          run_command("git", clone, nil, &on_output)
+        end
+      end
+    end
+    
+    module Compile
+      private def compile(
+        revision : String,
+        &on_output : String ->
+      ) : Nil
+        run_command("shards", ["install"], @checkout_path, &on_output)
+        directory = File.dirname(@staged_path)
+        Dir.mkdir_p(directory)
+        temporary = "#{@staged_path}.tmp-#{Process.pid}"
+        begin
+          arguments = [
+            "build", "src/bin/alpine.iso.cr",
+            "--release", "--static", "--no-debug", "-o", temporary,
+          ]
+          run_command("crystal", arguments, @checkout_path, &on_output)
+          verify_static_binary(temporary)
+          File.chmod(temporary, 0o755)
+          File.rename(temporary, @staged_path)
+          revision_path = File.join(directory, "revision")
+          File.write("#{revision_path}.tmp", "#{revision}\n")
+          File.rename("#{revision_path}.tmp", revision_path)
+          yield("Installed host-built alpine.iso #{revision}\n")
+        ensure
+          File.delete(temporary) if File.file?(temporary)
+        end
+      end
+      
+      private def verify_static_binary(path : String) : Nil
+        headers = capture_command("readelf", ["-l", path])
+        dynamic = capture_command("readelf", ["-d", path])
+        raise "alpine.iso binary is not static" if
+          headers.includes?("INTERP") || dynamic.includes?("NEEDED")
+      end
+    end
+    
+    @checkout_path : String
+    @staged_path : String
+    
+    include Commands
+    include Checkout
+    include Compile
+    
+    def initialize(shared_path : String)
+      state = Alpine::Run.state_directory
+      @checkout_path = File.join(state, "sources", "alpine.iso")
+      @staged_path = File.join(
+        shared_path, "alpine.iso", "bin", "alpine.iso"
+      )
+    end
+    
+    def update(&on_output : String ->) : String
+      Dir.mkdir_p(File.dirname(@checkout_path))
+      checkout(&on_output)
+      revision = capture_command("git", ["rev-parse", "HEAD"])
+      compile(revision, &on_output)
+      revision
+    end
+  end
+
   class CMDD
     SOURCE_REPOSITORY = "https://github.com/ch1c0t/cmdd.git"
     SOURCE_REVISION = "ad4b7233c0f52abfed0d37cfc1f3cf8bed5e1adf"
@@ -1570,7 +1701,17 @@ module Alpine
   
     module InstallBinary
       private def install_builder_command : String
-        @binary_builder.command
+        staged = "/mnt/shared/alpine.iso/bin/alpine.iso"
+        commands = [
+          "if [ -s '#{staged}' ]; then",
+          "  cp '#{staged}' /usr/local/bin/alpine.iso",
+          "  chmod 0755 /usr/local/bin/alpine.iso",
+          "  echo 'Using host-updated alpine.iso'",
+          "else",
+          @binary_builder.command,
+          "fi",
+        ]
+        commands.join("\n")
       end
     end
   
@@ -1631,7 +1772,7 @@ module Alpine
     end
   
     SOURCE_REPOSITORY = "https://github.com/ch1c0t/alpine.iso.git"
-    SOURCE_REVISION = "c259c9d36d2ec4c84c8d9002d0bf3e07c122e65b"
+    SOURCE_REVISION = "14031ad7ec5e31da53b85fd42eb09e443ec53761"
     
     BINARY = Alpine::Binary.new(
       name: "alpine.iso",
@@ -2068,12 +2209,24 @@ module Alpine
               validate_iso(context, arguments)
             when "build"
               build_iso(context, arguments)
+            when "update"
+              update_iso_builder(context, arguments)
             else
-              usage = "Usage: iso validate CONFIG.yml | "
+              usage = "Usage: iso update | "
+              usage += "iso validate CONFIG.yml | "
               usage += "iso build CONFIG.yml"
               raise ArgumentError.new(usage)
             end
           end
+        end
+        
+        private def update_iso_builder(context, arguments) : Nil
+          raise ArgumentError.new("Usage: iso update") unless arguments.empty?
+          context.puts("Updating alpine.iso on the host...")
+          revision = @agent.update_iso_builder do |output|
+            context.write(output)
+          end
+          context.puts("Host alpine.iso updated to #{revision}.")
         end
         
         private def ensure_iso_guest : Nil
