@@ -1,3 +1,4 @@
+
 private def build : String
   commands = [
     "  echo 'Cache miss; building static #{@binary.name}'",
@@ -6,14 +7,21 @@ private def build : String
     "  echo 'Preparing source workspace'",
     "  work=\"$(mktemp -d '/tmp/alpine-binary.XXXXXX')\"",
     "  trap 'rm -rf \"$work\"' EXIT",
-    "  git init \"$work\" >/dev/null 2>&1",
-    "  echo 'Fetching pinned source revision'",
-    "  git -C \"$work\" fetch --depth 1 " +
-      "'#{@binary.repository}' '#{@binary.revision}'",
-    "  git -C \"$work\" checkout --detach FETCH_HEAD",
-    "  echo 'Source checkout ready'",
-    "  cd \"$work\"",
   ]
+  if source_path = @binary.source_path
+    commands << "  echo 'Copying staged source snapshot'"
+    commands << "  cp -R '#{source_path}/.' \"$work\""
+  else
+    commands.concat([
+      "  git init \"$work\" >/dev/null 2>&1",
+      "  echo 'Fetching pinned source revision'",
+      "  git -C \"$work\" fetch --depth 1 " +
+        "'#{@binary.repository}' '#{@binary.revision}'",
+      "  git -C \"$work\" checkout --detach FETCH_HEAD",
+    ])
+  end
+  commands << "  echo 'Source checkout ready'"
+  commands << "  cd \"$work\""
   if @binary.shards
     commands << "  echo 'Resolving Shards dependencies'"
     commands << "  shards install"

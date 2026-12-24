@@ -1,3 +1,4 @@
+
 SOURCE_REPOSITORY =
   "https://github.com/ch1c0t/alpine.iso.git"
 SOURCE_BRANCH = "main"
@@ -8,26 +9,30 @@ SOURCE_BRANCH = "main"
 
 include Commands
 include Checkout
-include Compile
 include PrepareSource
 include Revision
+include SourceFiles
+include Stage
+include CopySource
 include ValidateSource
 
 def initialize(shared_path : String, source_path : String? = nil)
-  state = Alpine::Run.state_directory
   @refresh_checkout = source_path.nil?
-  @checkout_path = source_path ?
-    File.expand_path(source_path) :
-    File.join(state, "sources", "alpine.iso")
-  shared = File.expand_path(shared_path)
+  @checkout_path = if source_path
+    File.expand_path(source_path)
+  else
+    File.join(
+      Alpine::Run.state_directory, "sources", "alpine.iso"
+    )
+  end
   @staged_path = File.join(
-    shared, "alpine.iso", "bin", "alpine.iso"
+    File.expand_path(shared_path), "alpine.iso", "sources"
   )
 end
 
 def update(&on_output : String ->) : String
   prepare_source(&on_output)
   revision = current_revision
-  compile(revision, &on_output)
+  stage_source(revision, &on_output)
   revision
 end

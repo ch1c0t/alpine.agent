@@ -1,3 +1,4 @@
+
 private def prepare_source(
   &on_output : String ->
 ) : Nil
@@ -6,6 +7,7 @@ private def prepare_source(
     yield("Refreshing alpine.iso main branch...\n")
     checkout(&on_output)
   else
-    validate_source
+    yield("Using local alpine.iso working tree...\n")
   end
+  validate_source
 end

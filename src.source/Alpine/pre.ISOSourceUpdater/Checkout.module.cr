@@ -1,3 +1,4 @@
+
 private def checkout(&on_output : String ->) : Nil
   if Dir.exists?(@checkout_path)
     git = File.join(@checkout_path, ".git")

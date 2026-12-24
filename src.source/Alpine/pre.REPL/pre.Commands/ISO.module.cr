@@ -1,3 +1,4 @@
+
 private def register_iso(repl) : Nil
   repl.on_command("iso") do |context, arguments|
     action = arguments.shift?
@@ -10,13 +11,16 @@ private def register_iso(repl) : Nil
       unless arguments.size <= 1
         raise ArgumentError.new("Usage: iso update [SOURCE_PATH]")
       end
-      context.puts("Updating alpine.iso on the host...")
-      revision = @agent.update_iso_builder(arguments.first?) do |output|
+      context.puts("Updating alpine.iso source on the host...")
+      revision = @agent.update_iso_source(arguments.first?) do |output|
         context.write(output)
       end
-      context.puts("Host alpine.iso updated to #{revision}.")
+      context.puts(
+        "Staged alpine.iso source #{revision} for guest-side compilation."
+      )
     else
-      usage = "Usage: iso validate CONFIG.yml | "
+      usage = "Usage: iso update | "
+      usage += "iso validate CONFIG.yml | "
       usage += "iso build CONFIG.yml"
       raise ArgumentError.new(usage)
     end

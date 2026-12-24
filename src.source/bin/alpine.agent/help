@@ -8,14 +8,14 @@ Usage:
   alpine.agent --help | --version
 
 repl starts the alpine-host Tmux session without creating a VM.
-Run "iso update" there to refresh and build alpine.iso on the host.
+Run "iso update" there to refresh and stage source for guest-side compilation.
 
 boot starts an Alpine guest and its full REPL.
 cmdd also installs cmdd; an optional YAML file supplies commands.
 mkiso builds an ISO in the guest and copies it to the host.
 
 Guest REPL:
-  iso update [SOURCE_PATH]   Build alpine.iso on the host.
+  iso update [SOURCE_PATH]   Stage source for guest-side compilation.
                                Optional local working tree.
   iso validate CONFIG.yml    Validate inside the guest.
   iso build CONFIG.yml       Build inside the guest.

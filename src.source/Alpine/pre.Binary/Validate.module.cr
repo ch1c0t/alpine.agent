@@ -7,6 +7,11 @@ private def validate! : Nil
   valid_sha = /\A[0-9a-f]{40}\z/
   raise ArgumentError.new("invalid source revision") unless
     revision.matches?(valid_sha)
+    if path = source_path
+      valid_source = /\A\/mnt\/shared\/alpine\.iso\/sources\/[0-9a-f]{40}\z/
+      raise ArgumentError.new("invalid staged source path") unless
+        path.matches?(valid_source)
+    end
   valid_target = /\Asrc\/[A-Za-z0-9._\/-]+\.cr\z/
   raise ArgumentError.new("invalid Crystal target") unless
     target.matches?(valid_target) && !target.includes?("..")

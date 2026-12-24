@@ -232,26 +232,26 @@ it refreshes APK indexes when either package is missing, installs
 The standalone host REPL is available without starting QEMU:
 `./bin/alpine.agent repl` opens the `alpine-host` Tmux session. Run
 `iso update` there to refresh the managed `alpine.iso` main checkout and
-build a static executable. Pass a local checkout path to build its working
-tree instead, including uncommitted changes. It stages the binary in the QEMU
-shared directory, so changing `alpine.iso` no longer requires booting the
-guest or compiling its executable inside the guest. This does not create a
-VM, invoke QEMU Guest Agent, or run a guest command. The next guest-side
-`iso validate`, `iso build`, or `mkiso` operation installs the staged
-executable before running it. The managed source checkout lives under
-`~/.local/state/alpine.agent/sources/alpine.iso`; the staged binary is at
-`shared/alpine.iso/bin/alpine.iso`.
+stage a versioned source snapshot in the QEMU shared directory. Pass a local
+Git working tree to stage that tree instead, including uncommitted changes.
+This command does not create a VM, invoke QEMU Guest Agent, or compile the
+executable. The managed checkout lives under
+`~/.local/state/alpine.agent/sources/alpine.iso`; staged snapshots live under
+`shared/alpine.iso/sources/<snapshot-id>`, with the current snapshot ID in
+`shared/alpine.iso/revision`.
 
-The host needs Git, Crystal, `readelf`, and the static libraries required
-by Crystal's `--static` build. Without a path, `iso update` fetches `main`;
-with a path, it builds that Git working tree without fetching. If you changed
-`src.source`, regenerate `src/` in that checkout before building.
-The binary is built with `--release --static --no-debug`. The host verifies
-that it has no ELF interpreter or dynamic library dependencies before
-replacing the staged executable. A local checkout with uncommitted changes
-is reported with a `-dirty` revision suffix. The guest retains a pinned source-build fallback when no host-built
-binary has been staged.
+The next guest-side `iso validate`, `iso build`, or `mkiso` operation
+detects the staged source and builds the static `alpine.iso` executable
+inside Alpine. The guest installs compiler dependencies through APK, verifies
+static linkage, and caches the result by source snapshot and guest
+architecture. The running guest checks the staged revision for each
+operation, so updating the source does not require restarting the VM. If the
+guest is stopped, the staged source is ready for its next boot.
 
+The host needs Git, but does not need Crystal, `readelf`, or Crystal's static
+linking libraries for `iso update`. Without a path, it fetches `main`; with a
+path, it snapshots the specified Git working tree without fetching. If you
+change `src.source`, regenerate `src/` in that checkout before updating.
 The ISO itself is still built inside the Alpine guest with Alpine's native
 `mkimage.sh`; Docker is not used. Native ISO build prerequisites are
 installed in the guest through APK, using the existing shared APK cache.

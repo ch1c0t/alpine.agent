@@ -5,6 +5,7 @@
 @install_path : String
 @shards : Bool
 @packages : Array(String)
+@source_path : String?
 
 getter name : String
 getter repository : String
@@ -13,6 +14,7 @@ getter target : String
 getter install_path : String
 getter shards : Bool
 getter packages : Array(String)
+getter source_path : String?
 
 include Fingerprint
 include Validate
@@ -24,7 +26,8 @@ def initialize(
   @target : String,
   @install_path : String,
   @shards : Bool = false,
-  packages : Array(String) = [] of String
+  packages : Array(String) = [] of String,
+  @source_path : String? = nil
 )
   @packages = packages.uniq.sort
   validate!

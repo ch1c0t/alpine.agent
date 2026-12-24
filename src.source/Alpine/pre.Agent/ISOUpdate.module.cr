@@ -1,9 +1,10 @@
-def update_iso_builder(
+
+def update_iso_source(
   source_path : String? = nil,
   &on_output : String ->
 ) : String
-  builder = Alpine::ISOSourceBuilder.new(
+  updater = Alpine::ISOSourceUpdater.new(
     @vm.shared_path, source_path
   )
-  builder.update(&on_output)
+  updater.update(&on_output)
 end
