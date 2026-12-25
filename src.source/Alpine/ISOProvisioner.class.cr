@@ -5,7 +5,7 @@ BINARY = Alpine::Binary.new(
   repository: SOURCE_REPOSITORY,
   revision: SOURCE_REVISION,
   target: "src/bin/alpine.iso.cr",
-  install_path: "/usr/local/bin/alpine.iso",
+  install_path: "/usr/bin/alpine.iso",
   packages: %w(pcre2-static yaml-static)
 )
 @guest_agent : Alpine::Agent::Bootstrap::GuestAgent
@@ -25,7 +25,8 @@ def initialize(
   @shared_path : String,
   apk_installer : APKInstaller? = nil
 )
-  @apk_installer = apk_installer ||
-    APKInstaller.new(@guest_agent, @run, @shared_path, @package_cache)
+  @apk_installer = apk_installer || APKInstaller.new(
+    @guest_agent, @run, @shared_path, @package_cache
+  )
   Dir.mkdir_p(@shared_path)
 end
