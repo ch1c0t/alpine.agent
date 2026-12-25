@@ -1,7 +1,7 @@
 SOURCE_REPOSITORY = "https://github.com/ch1c0t/" +
   "rust.alpine-runtime-probe.git"
-SOURCE_REVISION = "3c4cf6ce6a338262a937b3eb75383a88191ccd97" +
-  "1eb7c509c5e024d6495678da"
+SOURCE_REVISION = "240415d4a10a7996fb5dd70cc894beb8ae86a2a1" +
+  "ca42a15c5d33906f9c7204b8"
 @guest_agent : Alpine::Agent::Bootstrap::GuestAgent
 @run : Alpine::Run
 @checkout_path : String
