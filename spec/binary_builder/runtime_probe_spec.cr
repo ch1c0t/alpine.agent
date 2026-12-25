@@ -9,7 +9,9 @@ describe Alpine::BinaryBuilder do
     )
     command = builder.command
     binary.branch.should eq("main")
-    command.should contain("apk add --no-cache")
+    command.should contain("apk --no-network --cache-dir")
+    command.should contain("/mnt/shared/alpine/apk-cache/v")
+    command.should contain("apk --cache-dir")
     command.should contain("rustc --edition=2021 -C opt-level=1")
     command.should contain("target-feature=+crt-static")
     command.should contain("readelf -l")
