@@ -1,5 +1,5 @@
 private def ensure_private_key : Nil
-  temporary = "#{private_path}.tmp.#{Process.pid}"
+  temporary : String = "#{private_path}.tmp.#{Process.pid}"
   unless File.file?(private_path)
     run_openssl(["genrsa", "-out", temporary, "2048"])
     File.chmod(temporary, 0o600)
