@@ -24,7 +24,6 @@ def apk_add_command(packages : Array(String)) : String
     "fi",
   ].join("\n")
 end
-
 private def compiler_packages : Array(String)
   packages = %w(apk-tools binutils git) + @binary.packages
   if @binary.rust?
