@@ -101,16 +101,33 @@ jobs:
                 > "/tmp/$package.json"
               tr -d '[:space:]' < "/tmp/$package.json" \
                 > "/tmp/$package.compact.json"
-              grep -Fq '"name":"'$package'"' \
-                "/tmp/$package.compact.json"
-              grep -Fq '"arch":"'$(apk --print-arch)'"' \
-                "/tmp/$package.compact.json"
+              grep -Fq "\"name\":\"$package\"" \
+                "/tmp/$package.compact.json" || {
+                  echo "Signed APK has the wrong package name: $package"
+                  cat "/tmp/$package.json"
+                  exit 1
+                }
+              grep -Fq "\"arch\":\"$(apk --print-arch)\"" \
+                "/tmp/$package.compact.json" || {
+                  echo "Signed APK has the wrong architecture: $package"
+                  cat "/tmp/$package.json"
+                  exit 1
+                }
               grep -Fq \
-                '"version":"0.1.0_git0~1234567890abcdef1234567890abcd-r0"' \
-                "/tmp/$package.compact.json"
+                "\"version\":\"0.1.0_git0~1234567890abcdef1234567890abcd-r0\"" \
+                "/tmp/$package.compact.json" || {
+                  echo "Signed APK has the wrong version: $package"
+                  cat "/tmp/$package.json"
+                  exit 1
+                }
+              echo "Installing signed APK: $package"
               apk --no-network --force-non-repository \
                 --keys-dir /tmp/agent-keyring \
-                add "/tmp/$package.apk"
+                add "/tmp/$package.apk" || {
+                  echo "Agent-signed APK installation failed: $package"
+                  apk --help
+                  exit 1
+                }
               test -x "/usr/bin/$executable"
             }
 
