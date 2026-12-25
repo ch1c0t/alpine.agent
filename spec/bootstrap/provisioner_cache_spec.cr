@@ -16,7 +16,7 @@ describe Alpine::Agent::CMDDProvisioner do
       command = events.last
       command.should contain("--cache-dir '#{cache.guest_directory}'")
       command.should contain("--cache-predownload add --upgrade")
-      command.should contain("cmdd-0.1.0.apk")
+      command.should contain("cmdd-x86_64.apk")
       command.should contain("cmdd.rsa.pub")
       command.should_not contain("crystal build")
     end
