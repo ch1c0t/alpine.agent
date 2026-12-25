@@ -113,6 +113,10 @@ for the guest release/architecture, and cached Shards repositories for
 projects such as `cmdd`. A signed APK cache hit does not require the
 compiler or Shards dependencies.
 
-Compiler toolchains and dependencies are installed from configured Alpine
-repositories and verified using Alpine's normal trusted keys. Only the
-three managed guest tools use the Agent signing key.
+Compiler toolchains and dependencies are installed from the guest's
+configured repositories plus the matching official Alpine `main` and
+`community` repositories derived from `/etc/alpine-release`. This handles
+live boots whose repository list contains only `/media/cdrom/apks`, without
+changing the guest's system repository configuration. Alpine's normal
+trusted keys verify those indexes and packages. Only the three managed
+guest tools use the Agent signing key.
