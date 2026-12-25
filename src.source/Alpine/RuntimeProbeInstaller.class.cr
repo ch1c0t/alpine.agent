@@ -10,10 +10,7 @@ SOURCE_REVISION = "240415d4a10a7996fb5dd70cc894beb8ae86a2a1" +
 @source_directory : String
 getter log_path : String
 getter binary_path : String
-include PrepareSource
-include StageSource
-include ExecuteBuild
-include Output
+include Install
 def initialize(
   @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
   @run : Alpine::Run,
