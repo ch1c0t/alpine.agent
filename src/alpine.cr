@@ -636,7 +636,6 @@ module Alpine
     @run : Alpine::Run
     @package_cache : Alpine::PackageCache?
     @shared_path : String
-    @apk_installer : APKInstaller
     @installed = false
     
     include CMDDPreparation
