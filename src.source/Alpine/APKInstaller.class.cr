@@ -7,6 +7,8 @@
 include Command
 include Output
 include Install
+include CacheLookup
+include LogPath
 
 def initialize(
   @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
