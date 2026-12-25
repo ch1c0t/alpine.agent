@@ -13,13 +13,18 @@ named <package>.rsa.pub from each release.
 
 ## Required order for the first release
 
-The package PRs must be merged and released before the Agent
-integration is merged:
+The package implementation PRs have already been merged:
+[rust.alpine-runtime-probe #2](https://github.com/ch1c0t/rust.alpine-runtime-probe/pull/2),
+[cmdd #4](https://github.com/ch1c0t/cmdd/pull/4), and
+[alpine.iso #8](https://github.com/ch1c0t/alpine.iso/pull/8).
 
-1. Merge [rust.alpine-runtime-probe PR #2](https://github.com/ch1c0t/rust.alpine-runtime-probe/pull/2).
-2. Merge [cmdd PR #4](https://github.com/ch1c0t/cmdd/pull/4).
-3. Merge [alpine.iso PR #8](https://github.com/ch1c0t/alpine.iso/pull/8).
-4. Create and push the v0.1.0 tag in each of those three repositories.
+Before creating the first tags, merge the follow-up PRs that document
+the release process and publish the public signing keys:
+
+1. [rust.alpine-runtime-probe #3](https://github.com/ch1c0t/rust.alpine-runtime-probe/pull/3).
+2. [cmdd #5](https://github.com/ch1c0t/cmdd/pull/5).
+3. [alpine.iso #9](https://github.com/ch1c0t/alpine.iso/pull/9).
+4. Create and push the v0.1.0 tag in each package repository.
 5. Wait for each APK workflow to succeed and verify that its GitHub
    Release contains both the APK and its .rsa.pub file.
 6. Then merge [alpine.agent PR #32](https://github.com/ch1c0t/alpine.agent/pull/32).
