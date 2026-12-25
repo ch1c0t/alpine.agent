@@ -14,7 +14,6 @@ include Stage
 include CopySource
 include ValidateSource
 extend SnapshotLookup
-
 def initialize(
   @binary : Alpine::Binary,
   shared_path : String,
