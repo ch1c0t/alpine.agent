@@ -166,17 +166,18 @@ add cmdd
 add alpine.iso
 ~~~
 
-Each command refreshes the configured upstream `main` branch on the host,
-stages an immutable source snapshot, and checks the Agent-signed APK cache.
-On a valid cache hit, the cached APK is installed without compiling. On a
-cache miss, the guest builds a static executable as the unprivileged
-`agent-build` user, verifies static linkage, packages and signs the APK
+`add NAME` is cache-first. It reuses the latest staged source snapshot or
+the host's existing local checkout before attempting an upstream fetch, then
+checks the Agent-signed APK cache. A valid cache hit installs without
+compiling. On a cache miss, the guest builds a static executable as the
+unprivileged `agent-build` user, verifies static linkage, signs the APK
 with the Agent key, verifies the signature, caches it, and installs it.
-Release APKs and APK/key pairs in the legacy shared cache are never trusted.
 
-Use `update NAME` to refresh the source and update the installed package.
-The source fingerprint and build definition determine the APK cache key, so
-an unchanged source can still reuse its verified signed APK.
+Use `update NAME` to refresh the source from upstream `main`. If that
+refresh is unavailable, the updater falls back to the latest staged snapshot
+or existing local checkout. Release APKs and APK/key pairs in the legacy
+shared cache are never trusted. The source fingerprint and build definition
+determine the signed APK cache key.
 
 ~~~text
 update runtime-probe
@@ -196,21 +197,30 @@ including on failure.
 `runtime-probe install` command forms are replaced by `add` and
 `update`.
 
-For an ISO whose filename identifies its Alpine release and architecture,
-the normal repository package archive cache lives in the QEMU shared
-directory under:
+Build dependencies use the running guest's `/etc/alpine-release` and
+`apk --print-arch` to select the shared repository cache, independently
+of the ISO filename. For Alpine 3.25 on x86_64, the path is:
 
 ~~~text
 alpine/apk-cache/v3.25/x86_64/
 ~~~
 
-The path is partitioned by Alpine minor release and architecture. It is
-therefore safe to retain repository package archives for more than one
-Alpine release or guest architecture in the same host shared directory.
-The default ISO uses Alpine 3.25 on x86_64; other recognized ISO names get
-their own cache directory. Disk boots and ISO names that do not identify a
-release and architecture continue to install repository packages without
-the persistent cache.
+The cache includes repository indexes and package archives. A build first
+tries to install from this cache with network access disabled. If required
+indexes or packages are missing, it refreshes the indexes and retries online.
+This also lets timestamp-named custom ISOs reuse the same release/architecture
+cache as stock ISOs.
+
+Crystal builds also persist Shards' Git dependency cache under
+`shared/alpine/shards-cache/`. Shards first runs in local-only mode; if a
+dependency is missing, it retries with normal network access. A successful
+online build therefore prepares both caches for later offline builds.
+
+An offline build requires a staged source snapshot or local checkout, the
+matching signed repository indexes and APK archives for every build
+dependency, and cached Shards repositories for projects such as `cmdd`.
+If those artifacts are missing, the operation reports the missing dependency
+instead of silently trusting an unrelated APK or release asset.
 
 The Agent-built tool APK cache is separate from this repository package
 archive cache. Files placed in the legacy release-asset layout are ignored
