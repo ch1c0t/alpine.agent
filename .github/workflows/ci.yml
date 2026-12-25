@@ -42,11 +42,13 @@ jobs:
               gc-static pcre2-static yaml-static rust openssl
             apk update
             mkdir -p /tmp/alpine-apk-cache
-            apk --cache-dir /tmp/alpine-apk-cache update
-            apk --cache-dir /tmp/alpine-apk-cache \
-              --cache-predownload add curl
+            ln -s /tmp/alpine-apk-cache /etc/apk/cache
+            apk update
+            find /tmp/alpine-apk-cache -name "APKINDEX*" \
+              | grep -q .
+            apk --cache-predownload add curl
             apk del curl
-            apk --no-network --cache-dir /tmp/alpine-apk-cache add curl
+            apk --no-network add curl
             test -x /usr/bin/curl
             apk del curl
 
