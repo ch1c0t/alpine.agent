@@ -6,12 +6,13 @@ def apk_add_command(packages : Array(String)) : String
     "apk_cache='/mnt/shared/alpine/apk-cache/v'" +
       "\"$release\"/\"$architecture\"",
     "mkdir -p \"$apk_cache\"",
-    "if [ ! -L /etc/apk/cache ]; then",
+    "cache_link=\"$(readlink /etc/apk/cache 2>/dev/null || true)\"",
+    "if [ \"$cache_link\" != \"$apk_cache\" ]; then",
     "  if [ -d /etc/apk/cache ]; then " +
       "cp -a /etc/apk/cache/. \"$apk_cache/\"; fi",
     "  rm -rf /etc/apk/cache",
+    "  ln -s \"$apk_cache\" /etc/apk/cache",
     "fi",
-    "ln -sfn \"$apk_cache\" /etc/apk/cache",
     "if apk --no-network --cache-dir \"$apk_cache\" " +
       "--cache-predownload add #{list}; then",
     "  echo 'Using cached Alpine build dependencies'",
