@@ -7,7 +7,8 @@ describe Alpine::Agent::CMDDProvisioner do
   it "installs a signed APK from the shared cache" do
     SpecSupport.with_state_directory do |directory|
       cache = Alpine::PackageCache.new(directory, "3.25.1", "x86_64")
-      File.write(File.join(cache.host_directory, "cmdd-x86_64.apk"), "apk")
+      apk = File.join(cache.host_directory, "cmdd-x86_64.apk")
+      File.write(apk, "apk")
       File.write(File.join(cache.host_directory, "cmdd.rsa.pub"), "key")
       events = [] of String
       agent = SpecSupport::GuestAgent.new(events)
