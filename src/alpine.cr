@@ -15,14 +15,15 @@ module Alpine
         name : String,
         binary : Binary,
         version : String,
-        &on_output : Symbol, String ->
+        refresh_source : Bool = false,
+        &on_output : Symbol, String -> 
       ) : Nil
         path = log_path(name)
         begin
           Dir.mkdir_p(File.dirname(path))
           File.write(path, "")
           File.chmod(path, 0o600)
-          build_agent_apk(binary, version, path, &on_output)
+          build_agent_apk(binary, version, path, refresh_source, &on_output)
         rescue error
           message = "Agent APK installation failed for #{name}: #{error}"
           record(path, :stderr, "#{message}\n", &on_output)
@@ -58,12 +59,15 @@ module Alpine
         binary : Binary,
         version : String,
         path : String,
-        &on_output : Symbol, String ->
+        refresh_source : Bool,
+        &on_output : Symbol, String -> 
       ) : Nil
         message = "Building Agent-signed APK for "
         record(path, :stdout,
           message + "#{binary.name} from #{binary.branch}\n", &on_output)
-        @binary_updater.update(binary, nil, version) do |stream, chunk|
+        source = refresh_source ? nil :
+          BinarySourceUpdater.available_source(binary, @shared_path)
+        @binary_updater.update(binary, source, version) do |stream, chunk|
           record(path, stream, chunk, &on_output)
         end
       end
@@ -985,25 +989,26 @@ module Alpine
     module PackageManagement
       def add_package(
         name : String,
-        &on_output : Symbol, String ->
+        &on_output : Symbol, String -> 
       ) : Nil
-        install_package(name, &on_output)
+        install_package(name, false, &on_output)
       end
       
       def update_package(
         name : String,
-        &on_output : Symbol, String ->
+        &on_output : Symbol, String -> 
       ) : Nil
-        install_package(name, &on_output)
+        install_package(name, true, &on_output)
       end
       
       private def install_package(
         name : String,
-        &on_output : Symbol, String ->
+        refresh_source : Bool,
+        &on_output : Symbol, String -> 
       ) : Nil
         binary = BinaryCatalog.fetch(name)
         @apk_installer.install(
-          binary.package_name, binary, "0.1.0", &on_output
+          binary.package_name, binary, "0.1.0", refresh_source, &on_output
         )
       end
     end
@@ -1267,6 +1272,7 @@ module Alpine
           "echo 'Building Agent-signed APK for #{@binary.name}'",
           "echo 'Installing build dependencies'",
           apk_add_command(compiler_packages),
+          "install -d -m 777 '/mnt/shared/alpine/shards-cache'",
           "if ! id agent-build >/dev/null 2>&1; then " +
             "adduser -D -H -s /bin/sh agent-build; fi",
           "work='#{@work}'",
@@ -1286,9 +1292,15 @@ module Alpine
   
     module BuildScript
       private def build_script : String
-        lines = ["set -eu", "export HOME='#{@work}/home'"]
+        lines = [
+          "set -eu",
+          "export HOME='#{@work}/home'",
+          "export SHARDS_CACHE_PATH='/mnt/shared/alpine/shards-cache'",
+        ]
         lines << "cd '#{@work}'"
-        lines << "shards install" if @binary.shards
+        if @binary.shards
+          lines << "if shards install --local; then :; else shards install; fi"
+        end
         lines << compile_command
         header = "cat > '#{@work}/build.sh' <<'AGENT_BUILD_SCRIPT'\n"
         runner = "\nAGENT_BUILD_SCRIPT\n"
@@ -1393,13 +1405,31 @@ module Alpine
   
     module Dependencies
       def apk_add_command(packages : Array(String)) : String
-        if cache = @package_cache
-          cache.apk_add_command(packages)
-        else
-          "apk add --no-cache #{packages.join(" ")}"
-        end
+        list = packages.join(" ")
+        [
+          "release=\"$(cut -d. -f1,2 /etc/alpine-release)\"",
+          "architecture=\"$(apk --print-arch)\"",
+          "apk_cache='/mnt/shared/alpine/apk-cache/v'" +
+            "\"$release\"/\"$architecture\"",
+          "mkdir -p \"$apk_cache\"",
+          "cache_link=\"$(readlink /etc/apk/cache 2>/dev/null || true)\"",
+          "if [ \"$cache_link\" != \"$apk_cache\" ]; then",
+          "  if [ -d /etc/apk/cache ]; then " +
+            "cp -a /etc/apk/cache/. \"$apk_cache/\"; fi",
+          "  rm -rf /etc/apk/cache",
+          "  ln -s \"$apk_cache\" /etc/apk/cache",
+          "fi",
+          "if apk --no-network --cache-dir \"$apk_cache\" " +
+            "--cache-predownload add #{list}; then",
+          "  echo 'Using cached Alpine build dependencies'",
+          "else",
+          "  echo 'Refreshing Alpine indexes for build dependencies'",
+          "  apk --cache-dir \"$apk_cache\" update",
+          "  apk --cache-dir \"$apk_cache\" " +
+            "--cache-predownload add #{list}",
+          "fi",
+        ].join("\n")
       end
-      
       private def compiler_packages : Array(String)
         packages = %w(apk-tools binutils git) + @binary.packages
         if @binary.rust?
@@ -1649,16 +1679,44 @@ module Alpine
       end
     end
   
+    module FallbackSource
+      private def fallback_source(
+        error : Exception,
+        &on_output : String -> 
+      ) : Nil
+        snapshot = self.class.latest_snapshot(@binary, @shared_path)
+        if snapshot
+          @checkout_path = snapshot
+          @refresh_checkout = false
+          yield("Using cached #{@binary.name} source snapshot.\n")
+        elsif valid_checkout?
+          yield("Using existing #{@binary.name} checkout.\n")
+        else
+          raise error
+        end
+      end
+      
+      private def valid_checkout? : Bool
+        git = File.join(@checkout_path, ".git")
+        target = File.join(@checkout_path, @binary.target)
+        File.exists?(git) && File.file?(target)
+      end
+    end
+  
     module PrepareSource
       private def prepare_source(
-        &on_output : String ->
+        &on_output : String -> 
       ) : Nil
         if @refresh_checkout
           Dir.mkdir_p(File.dirname(@checkout_path))
           yield("Refreshing #{@binary.name} #{@binary.branch}...\n")
-          checkout(&on_output)
+          begin
+            checkout(&on_output)
+          rescue error
+            fallback_source(error, &on_output)
+          end
         else
-          yield("Using local #{@binary.name} working tree...\n")
+          yield("Using local #{@binary.name} source...\n")
         end
         validate_source
       end
@@ -1673,6 +1731,40 @@ module Alpine
           end
         end
         Digest::SHA256.hexdigest(content)[0, 40]
+      end
+    end
+  
+    module SnapshotLookup
+      def latest_snapshot(
+        binary : Alpine::Binary,
+        shared_path : String
+      ) : String?
+        root = File.join(
+          File.expand_path(shared_path), "alpine", "bin", "sources",
+          binary.name
+        )
+        return nil unless Dir.exists?(root)
+        paths = Dir.children(root).select do |name|
+          path = File.join(root, name)
+          name.matches?(/\A[0-9a-f]{40}\z/) &&
+            File.file?(File.join(path, binary.target))
+        end.map { |name| File.join(root, name) }
+        paths.max_by { |path| File.info(path).modification_time }
+      end
+      
+      def available_source(
+        binary : Alpine::Binary,
+        shared_path : String
+      ) : String?
+        latest_snapshot(binary, shared_path) || local_checkout(binary)
+      end
+      
+      private def local_checkout(binary : Alpine::Binary) : String?
+        path = File.join(
+          Alpine::Run.state_directory, "sources", binary.name
+        )
+        return nil unless File.exists?(File.join(path, ".git"))
+        File.file?(File.join(path, binary.target)) ? path : nil
       end
     end
   
@@ -1702,7 +1794,7 @@ module Alpine
     module Stage
       private def stage_source(
         revision : String,
-        &on_output : String ->
+        &on_output : String -> 
       ) : Nil
         Dir.mkdir_p(@staged_path)
         target = File.join(@staged_path, revision)
@@ -1713,6 +1805,7 @@ module Alpine
           copy_source_files(temporary)
           File.rename(temporary, target)
         end
+        File.touch(target)
         yield("Staged #{@binary.name} source snapshot #{revision}.\n")
       end
     end
@@ -1723,36 +1816,39 @@ module Alpine
         raise "#{@binary.name} source target not found: #{entrypoint}" unless
           File.file?(entrypoint)
         git = File.join(@checkout_path, ".git")
-        raise "#{@binary.name} source must be a Git working tree" unless
-          File.exists?(git)
+        snapshot = @checkout_path.starts_with?("#{@staged_path}/")
+        raise "#{@binary.name} source must be Git or staged" unless
+          File.exists?(git) || snapshot
       end
     end
   
     @binary : Alpine::Binary
     @checkout_path : String
     @staged_path : String
+    @shared_path : String
     @refresh_checkout : Bool
     
     include Commands
     include Checkout
     include PrepareSource
+    include FallbackSource
     include Revision
     include SourceFiles
     include Stage
     include CopySource
     include ValidateSource
-    
+    extend SnapshotLookup
     def initialize(
       @binary : Alpine::Binary,
       shared_path : String,
       source_path : String? = nil
     )
+      @shared_path = File.expand_path(shared_path)
       @refresh_checkout = source_path.nil?
       @checkout_path = source_path ? File.expand_path(source_path) :
         File.join(Alpine::Run.state_directory, "sources", @binary.name)
       @staged_path = File.join(
-        File.expand_path(shared_path), "alpine", "bin", "sources",
-        @binary.name
+        @shared_path, "alpine", "bin", "sources", @binary.name
       )
     end
     
