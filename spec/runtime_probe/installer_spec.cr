@@ -1,27 +1,27 @@
 require "spec"
 require "../../src/alpine"
 require "../support/bootstrap"
+require "../support/fake_binary_updater"
 
 describe Alpine::RuntimeProbeInstaller do
-  it "installs the signed APK and saves streamed output" do
+  it "builds the main source when no signed APK is cached" do
     SpecSupport.with_state_directory do |directory|
       shared = File.join(directory, "shared")
       Dir.mkdir_p(shared)
-      events = [] of String
       run = Alpine::Run.new(directory)
+      events = [] of String
       guest = SpecSupport::GuestAgent.new(events)
+      source = SpecSupport::FakeBinaryUpdater.new(guest, shared)
+      apk = Alpine::APKInstaller.new(guest, run, shared, nil, source)
       installer = Alpine::RuntimeProbeInstaller.new(
-        guest, run, shared
+        guest, run, shared, apk
       )
       installer.install { |_stream, _chunk| }
-      events.first.should contain("alpine-runtime-probe.rsa.pub")
-      events.first.should contain("alpine-runtime-probe-x86_64.apk")
+      source.names.should eq(["alpine-runtime-probe"])
       installer.binary_path.should eq("/usr/bin/alpine-runtime-probe")
       log = File.read(installer.log_path)
-      log.should contain("[stdout] cmdd build ")
-      log.should contain("output")
-      log.should contain("[stderr] cmdd build diag")
-      log.should contain("nostics")
+      log.should contain("No cached APK")
+      log.should contain("built alpine-runtime-probe from main")
     end
   end
 end
