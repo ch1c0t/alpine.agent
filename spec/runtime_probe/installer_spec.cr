@@ -4,7 +4,7 @@ require "../support/bootstrap"
 require "../support/fake_binary_updater"
 
 describe Alpine::RuntimeProbeInstaller do
-  it "builds the main source when no signed APK is cached" do
+  it "builds the Agent-signed package from main" do
     SpecSupport.with_state_directory do |directory|
       shared = File.join(directory, "shared")
       Dir.mkdir_p(shared)
@@ -20,7 +20,7 @@ describe Alpine::RuntimeProbeInstaller do
       source.names.should eq(["alpine-runtime-probe"])
       installer.binary_path.should eq("/usr/bin/alpine-runtime-probe")
       log = File.read(installer.log_path)
-      log.should contain("No cached APK")
+      log.should contain("Building Agent-signed APK")
       log.should contain("built alpine-runtime-probe from main")
     end
   end

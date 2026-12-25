@@ -4,13 +4,10 @@
 @package_cache : Alpine::PackageCache?
 @binary_updater : BinaryUpdater
 
-include Command
 include Output
 include Install
-include CacheLookup
 include LogPath
 include SourceBuild
-include CachedInstall
 
 def initialize(
   @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,

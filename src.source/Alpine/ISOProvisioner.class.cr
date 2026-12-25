@@ -2,6 +2,7 @@ SOURCE_REPOSITORY = "https://github.com/ch1c0t/alpine.iso.git"
 SOURCE_REVISION = "14031ad7ec5e31da53b85fd42eb09e443ec53761"
 BINARY = Alpine::Binary.new(
   name: "alpine.iso",
+  package_name: "alpine-iso",
   repository: SOURCE_REPOSITORY,
   revision: SOURCE_REVISION,
   target: "src/bin/alpine.iso.cr",

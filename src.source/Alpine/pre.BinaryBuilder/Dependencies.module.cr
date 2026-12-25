@@ -7,7 +7,7 @@ def apk_add_command(packages : Array(String)) : String
 end
 
 private def compiler_packages : Array(String)
-  packages = %w(git binutils) + @binary.packages
+  packages = %w(apk-tools binutils git) + @binary.packages
   if @binary.rust?
     packages << "rust"
   else

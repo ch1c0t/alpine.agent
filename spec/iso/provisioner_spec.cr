@@ -4,7 +4,7 @@ require "../support/bootstrap"
 require "../support/fake_binary_updater"
 
 describe Alpine::ISOProvisioner do
-  it "builds from main when the cached APK is absent" do
+  it "builds and signs its own package from main" do
     SpecSupport.with_state_directory do |directory|
       shared = File.join(directory, "shared")
       Dir.mkdir_p(shared)

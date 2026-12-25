@@ -2,14 +2,15 @@ require "spec"
 require "../../src/alpine"
 
 describe Alpine::BinaryBuilder do
-  it "installs the cached executable atomically" do
-    command = Alpine::BinaryBuilder.new(
-      Alpine::ISOProvisioner::BINARY, nil
-    ).command
-
-    command.should contain("/mnt/shared/alpine/bin/alpine.iso/")
-    command.should contain("install -m 755 \"$cache\"")
-    command.should contain("mv -f \"$temporary\"")
-    command.should contain("/usr/bin/alpine.iso")
+  it "installs only through APK with the Agent keyring" do
+    builder = Alpine::BinaryBuilder.new(
+      Alpine::ISOProvisioner::BINARY, nil, "agent-key-id"
+    )
+    command = builder.command
+    command.should contain("apk --keys-dir")
+    command.should contain("add --no-network")
+    command.should contain("alpine-iso")
+    command.should_not contain("install -m 755")
+    builder.sign_command.should contain("verify")
   end
 end

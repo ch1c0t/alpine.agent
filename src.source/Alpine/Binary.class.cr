@@ -1,4 +1,5 @@
 @name : String
+@package_name : String
 @repository : String
 @revision : String
 @branch : String
@@ -8,6 +9,7 @@
 @packages : Array(String)
 @source_path : String?
 getter name : String
+getter package_name : String
 getter repository : String
 getter revision : String
 getter branch : String
@@ -19,17 +21,4 @@ getter source_path : String?
 include Fingerprint
 include Validate
 include Compiler
-def initialize(
-  @name : String,
-  @repository : String,
-  @revision : String,
-  @target : String,
-  @install_path : String,
-  @branch : String = "main",
-  @shards : Bool = false,
-  packages : Array(String) = [] of String,
-  @source_path : String? = nil
-)
-  @packages = packages.uniq.sort
-  validate!
-end
+include Initialize

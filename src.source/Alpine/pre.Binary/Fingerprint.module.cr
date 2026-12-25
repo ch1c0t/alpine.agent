@@ -2,7 +2,7 @@ def fingerprint : String
   flags = rust? ? "rustc --edition=2021 -C opt-level=1" :
     "crystal --release --static --no-debug"
   definition = [
-    "format=2", name, repository, revision, branch, target,
+    "format=3", name, package_name, repository, revision, branch, target,
     install_path, compiler_name, "flags=#{flags}",
     "shards=#{shards}", "packages=#{packages.join(",")}",
     source_path ? "source_path=#{source_path}" : "source_path=remote",

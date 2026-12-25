@@ -8,6 +8,7 @@ describe Alpine::BinaryCatalog do
     Alpine::BinaryCatalog.fetch("cmdd").should eq(Alpine::CMDD::BINARY)
     probe = Alpine::BinaryCatalog.fetch("alpine-runtime-probe")
     probe.branch.should eq("main")
+    Alpine::ISOProvisioner::BINARY.package_name.should eq("alpine-iso")
     expect_raises(ArgumentError) do
       Alpine::BinaryCatalog.fetch("unknown")
     end

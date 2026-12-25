@@ -1,6 +1,9 @@
 private def validate! : Nil
   raise ArgumentError.new("invalid binary name") unless
     name.matches?(/\A[a-z0-9][a-z0-9.-]*\z/)
+  unless package_name.matches?(/\A[a-z0-9][a-z0-9-]*\z/)
+    raise ArgumentError.new("invalid APK package name")
+  end
   valid_repo = /\Ahttps:\/\/[A-Za-z0-9._\/:+-]+\z/
   raise ArgumentError.new("invalid source repository") unless
     repository.matches?(valid_repo)
