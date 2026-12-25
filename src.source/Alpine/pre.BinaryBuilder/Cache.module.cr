@@ -5,8 +5,8 @@ private def cache_variables : String
     "cache=\"$cache_dir/#{@binary.name}\"",
     "manifest=\"$cache.manifest\"",
     "checksum=\"$cache.sha256\"",
-    "compiler_version=" +
-      "\"$(crystal --version 2>/dev/null | sed -n '1p' || true)\"",
+    "compiler_version=\"$(#{@binary.compiler_name} --version " +
+      "2>/dev/null | sed -n '1p' || true)\"",
     "compiler_matches=true",
     "if [ -n \"$compiler_version\" ] && [ -f \"$manifest\" ]; then",
     "  grep -Fxq \"compiler: $compiler_version\" " +
