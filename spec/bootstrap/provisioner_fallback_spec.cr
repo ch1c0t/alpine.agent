@@ -11,7 +11,9 @@ describe Alpine::Agent::CMDDProvisioner do
       agent = SpecSupport::GuestAgent.new(events)
       run = Alpine::Run.new(directory)
       source = SpecSupport::FakeBinaryUpdater.new(agent, directory)
-      apk = Alpine::APKInstaller.new(agent, run, directory, cache, source)
+      apk = Alpine::APKInstaller.new(
+        agent, run, directory, cache, source
+      )
       installer = Alpine::Agent::CMDDProvisioner.new(
         agent, run, cache, directory, apk
       )
