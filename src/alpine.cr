@@ -815,26 +815,26 @@ module Alpine
       end
     
       module Provisioners
-        private def initialize_provisioners(
+        private def build_provisioners(
           guest_agent : Alpine::Agent::Bootstrap::GuestAgent
-        ) : Nil
-          @apk_installer = APKInstaller.new(
+        ) : Tuple(CMDDProvisioner, ISOProvisioner, BinaryUpdater,
+          RuntimeProbeInstaller)
+          apk = APKInstaller.new(
             guest_agent, @run, @vm.shared_path, @package_cache
           )
-          @cmdd_provisioner = CMDDProvisioner.new(
-            guest_agent, @run, @package_cache, @vm.shared_path,
-            @apk_installer
+          cmdd = CMDDProvisioner.new(
+            guest_agent, @run, @package_cache, @vm.shared_path, apk
           )
-          @iso_provisioner = ISOProvisioner.new(
-            guest_agent, @run, @package_cache, @vm.shared_path,
-            @apk_installer
+          iso = ISOProvisioner.new(
+            guest_agent, @run, @package_cache, @vm.shared_path, apk
           )
-          @binary_updater = BinaryUpdater.new(
+          binary = BinaryUpdater.new(
             guest_agent, @package_cache, @vm.shared_path
           )
-          @runtime_probe_installer = RuntimeProbeInstaller.new(
-            guest_agent, @run, @vm.shared_path, @apk_installer
+          probe = RuntimeProbeInstaller.new(
+            guest_agent, @run, @vm.shared_path, apk
           )
+          {cmdd, iso, binary, probe}
         end
       end
     
@@ -863,7 +863,9 @@ module Alpine
           @vm, @interaction, @run, @package_cache
         )
         guest_agent = Bootstrap::QMPGuestAgent.new(@vm, @interaction)
-        initialize_provisioners(guest_agent)
+        @cmdd_provisioner, @iso_provisioner,
+          @binary_updater, @runtime_probe_installer =
+            build_provisioners(guest_agent)
         @iso_build_mutex = Mutex.new; @terminated = false
       end
     end
