@@ -18,7 +18,7 @@ describe Alpine::ISOProvisioner do
       builder.validate(source) { |_stream, chunk| output << chunk }
       relative = File.join("alpine", "iso", run.id, "config.yml")
       File.read(File.join(shared, relative)).should eq(content)
-      events.first.should contain("alpine-iso-0.1.0.apk")
+      events.first.should contain("alpine-iso-x86_64.apk")
       command = events.last
       command.should contain("alpine.iso validate")
       command.should_not contain("git -C")
