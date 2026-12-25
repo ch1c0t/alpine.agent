@@ -1,7 +1,13 @@
 private def build_script : String
-  lines = ["set -eu", "export HOME='#{@work}/home'"]
+  lines = [
+    "set -eu",
+    "export HOME='#{@work}/home'",
+    "export SHARDS_CACHE_PATH='/mnt/shared/alpine/shards-cache'",
+  ]
   lines << "cd '#{@work}'"
-  lines << "shards install" if @binary.shards
+  if @binary.shards
+    lines << "if shards install --local; then :; else shards install; fi"
+  end
   lines << compile_command
   header = "cat > '#{@work}/build.sh' <<'AGENT_BUILD_SCRIPT'\n"
   runner = "\nAGENT_BUILD_SCRIPT\n"
