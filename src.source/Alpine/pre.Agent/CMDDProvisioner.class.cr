@@ -2,7 +2,7 @@
 @run : Alpine::Run
 @package_cache : Alpine::PackageCache?
 @shared_path : String
-@binary_builder : Alpine::BinaryBuilder
+@apk_installer : APKInstaller
 @installed = false
 
 include CMDDPreparation
@@ -13,11 +13,11 @@ def initialize(
   @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
   @run : Alpine::Run,
   @package_cache : Alpine::PackageCache?,
-  @shared_path : String
+  @shared_path : String,
+  apk_installer : APKInstaller? = nil
 )
-  @binary_builder = Alpine::BinaryBuilder.new(
-    Alpine::CMDD::BINARY, @package_cache
-  )
+  @apk_installer = apk_installer ||
+    APKInstaller.new(@guest_agent, @run, @shared_path, @package_cache)
 end
 
 def install : Nil
