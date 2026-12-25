@@ -10,8 +10,8 @@ describe Alpine::AgentSigningKey do
       key_dir = File.join(directory, "keys")
       private_path = File.join(key_dir, "agent.rsa")
       public_path = File.join(key_dir, "agent.rsa.pub")
-      private_mode = File.info(private_path).permissions & 0o777
-      directory_mode = File.info(key_dir).permissions & 0o777
+      private_mode = File.info(private_path).permissions.to_i & 0o777
+      directory_mode = File.info(key_dir).permissions.to_i & 0o777
       private_mode.should eq(0o600)
       directory_mode.should eq(0o700)
       first.fingerprint.should eq(second.fingerprint)
