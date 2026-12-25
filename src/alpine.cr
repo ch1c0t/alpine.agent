@@ -993,21 +993,6 @@ module Alpine
       end
     end
   
-    module Output
-      private def record(
-        path : String,
-        stream : Symbol,
-        chunk : String,
-        &on_output : Symbol, String ->
-      ) : Nil
-        File.open(path, "a") do |file|
-          file << "[#{stream}] " << chunk
-          file.flush
-        end
-        on_output.call(stream, chunk)
-      end
-    end
-  
     module Install
       def log_path(name : String) : String
         File.join(@shared_path, "alpine", "packages", name,
@@ -1036,6 +1021,21 @@ module Alpine
       end
     end
   
+    module Output
+      private def record(
+        path : String,
+        stream : Symbol,
+        chunk : String,
+        &on_output : Symbol, String ->
+      ) : Nil
+        File.open(path, "a") do |file|
+          file << "[#{stream}] " << chunk
+          file.flush
+        end
+        on_output.call(stream, chunk)
+      end
+    end
+  
     @guest_agent : Alpine::Agent::Bootstrap::GuestAgent
     @run : Alpine::Run
     @shared_path : String
@@ -1053,7 +1053,7 @@ module Alpine
     )
     end
   end
-
+  
   class Binary
     module Fingerprint
       def fingerprint : String
