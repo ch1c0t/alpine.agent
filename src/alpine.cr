@@ -584,92 +584,89 @@ module Alpine
     end
   
     class CMDDProvisioner
-      module CMDDCommand
-        def cmdd_command : String
-          @binary_builder.command
-        end
-      end
-    
-      module CMDDPreparation
-        def prepare_cmdd : Nil
-          @run.bootstrap_step("prepare static cmdd") do
-            Alpine::CMDDBuildWindow.new(@run.cmdd_build_log_path).start
-            begin
-              @guest_agent.execute_streaming(
-                cmdd_command, 1800.seconds
-              ) do |stream, chunk|
-                @run.record_cmdd_build_output(stream, chunk)
-              end
-            rescue error
-              raise "#{error.message}. Build log: #{@run.cmdd_build_log_path}"
-            ensure
-              @run.finish_cmdd_build_output
-            end
-          end
-        end
-      end
-    
-      module Execute
-        def execute_commands(commands_file : String) : Nil
-          source = File.expand_path(commands_file)
-          unless File.file?(source)
-            raise "Command YAML file does not exist: #{source}"
-          end
-        
-          relative = File.join("alpine", "cmdd", @run.id)
-          directory = File.join(@shared_path, relative)
-          Dir.mkdir_p(directory)
-          File.copy(source, File.join(directory, "commands.yml"))
-          guest_path = File.join("/mnt/shared", relative, "commands.yml")
-        
-          command = "cmdd #{guest_path}"
-          @run.bootstrap_step("run cmdd command list") do
-            @guest_agent.execute_streaming(
-              command, 1800.seconds
-            ) do |stream, chunk|
-              io = stream == :stderr ? STDERR : STDOUT
-              io.print(chunk)
-              io.flush
-            end
-          end
-        end
-      end
-    
-      @guest_agent : Alpine::Agent::Bootstrap::GuestAgent
-      @run : Alpine::Run
-      @package_cache : Alpine::PackageCache?
-      @shared_path : String
-      @binary_builder : Alpine::BinaryBuilder
-      @installed = false
-      
-      include CMDDPreparation
-      include CMDDCommand
-      include Execute
-      
-      def initialize(
-        @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
-        @run : Alpine::Run,
-        @package_cache : Alpine::PackageCache?,
-        @shared_path : String
-      )
-        @binary_builder = Alpine::BinaryBuilder.new(
-          Alpine::CMDD::BINARY, @package_cache
-        )
-      end
-      
-      def install : Nil
-        return if @installed
-        prepare_cmdd
-        @installed = true
-      end
-      
-      def run(commands_file : String) : Nil
-        raise "cmdd is not installed" unless @installed
-        execute_commands(commands_file)
+    module CMDDCommand
+      def cmdd_command : String
+        "cmdd"
       end
     end
   
-    module ISO
+    module CMDDPreparation
+      def prepare_cmdd : Nil
+        Alpine::CMDDBuildWindow.new(@run.cmdd_build_log_path).start
+        @run.bootstrap_step("install cmdd APK") do
+          @apk_installer.install("cmdd", "ch1c0t/cmdd", "0.1.0") do
+            |stream, chunk|
+            @run.record_cmdd_build_output(stream, chunk)
+          end
+        rescue error
+          raise "#{error.message}. Build log: #{@run.cmdd_build_log_path}"
+        ensure
+          @run.finish_cmdd_build_output
+        end
+      end
+    end
+  
+    module Execute
+      def execute_commands(commands_file : String) : Nil
+        source = File.expand_path(commands_file)
+        unless File.file?(source)
+          raise "Command YAML file does not exist: #{source}"
+        end
+      
+        relative = File.join("alpine", "cmdd", @run.id)
+        directory = File.join(@shared_path, relative)
+        Dir.mkdir_p(directory)
+        File.copy(source, File.join(directory, "commands.yml"))
+        guest_path = File.join("/mnt/shared", relative, "commands.yml")
+      
+        command = "cmdd #{guest_path}"
+        @run.bootstrap_step("run cmdd command list") do
+          @guest_agent.execute_streaming(
+            command, 1800.seconds
+          ) do |stream, chunk|
+            io = stream == :stderr ? STDERR : STDOUT
+            io.print(chunk)
+            io.flush
+          end
+        end
+      end
+    end
+  
+    @guest_agent : Alpine::Agent::Bootstrap::GuestAgent
+    @run : Alpine::Run
+    @package_cache : Alpine::PackageCache?
+    @shared_path : String
+    @apk_installer : APKInstaller
+    @installed = false
+    
+    include CMDDPreparation
+    include CMDDCommand
+    include Execute
+    
+    def initialize(
+      @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
+      @run : Alpine::Run,
+      @package_cache : Alpine::PackageCache?,
+      @shared_path : String,
+      apk_installer : APKInstaller? = nil
+    )
+      @apk_installer = apk_installer ||
+        APKInstaller.new(@guest_agent, @run, @shared_path, @package_cache)
+    end
+    
+    def install : Nil
+      return if @installed
+      prepare_cmdd
+      @installed = true
+    end
+    
+    def run(commands_file : String) : Nil
+      raise "cmdd is not installed" unless @installed
+      execute_commands(commands_file)
+    end
+  end
+  
+  module ISO
       def default_iso_path(home : String = ENV.fetch("HOME")) : String
         File.expand_path(
           File.join(home, "Downloads", "ISOs", DEFAULT_ISO_FILENAME)
@@ -842,15 +839,19 @@ module Alpine
           @vm, @interaction, @run, @package_cache
         )
         guest_agent = Bootstrap::QMPGuestAgent.new(@vm, @interaction)
+        @apk_installer = APKInstaller.new(
+          guest_agent, @run, @vm.shared_path, @package_cache
+        )
         @cmdd_provisioner = CMDDProvisioner.new(guest_agent, @run,
-          @package_cache, @vm.shared_path)
+          @package_cache, @vm.shared_path, @apk_installer)
         @iso_provisioner = ISOProvisioner.new(guest_agent, @run,
-          @package_cache, @vm.shared_path)
+          @package_cache, @vm.shared_path, @apk_installer)
         @binary_updater = BinaryUpdater.new(
           guest_agent, @package_cache, @vm.shared_path
         )
-        @runtime_probe_installer = RuntimeProbeInstaller.new(guest_agent,
-          @run, @vm.shared_path)
+        @runtime_probe_installer = RuntimeProbeInstaller.new(
+          guest_agent, @run, @vm.shared_path, @apk_installer
+        )
         @iso_build_mutex = Mutex.new; @terminated = false
       end
     end
@@ -921,6 +922,7 @@ module Alpine
     @cmdd_provisioner : CMDDProvisioner
     @iso_provisioner : ISOProvisioner
     @binary_updater : BinaryUpdater
+    @apk_installer : APKInstaller
     @runtime_probe_installer : RuntimeProbeInstaller
     @iso_build_mutex : Mutex
     @iso_build_running = false
@@ -1802,24 +1804,6 @@ module Alpine
   end
 
   class ISOProvisioner
-    module BuilderTools
-      private def apk_add_command(packages : Array(String)) : String
-        @binary_builder.apk_add_command(packages)
-      end
-      
-      private def shell_quote(value : String) : String
-        "'" + value.gsub("'", "'\\''") + "'"
-      end
-      
-      private def build_tools_command : String
-        packages = %w(
-          alpine-sdk alpine-conf git grub-efi mtools squashfs-tools
-          xorriso openssl coreutils fakeroot
-        )
-        apk_add_command(packages)
-      end
-    end
-  
     module ConfigTransfer
       private def transfer_config(config_path : String) : String
         source = File.expand_path(config_path)
@@ -1842,10 +1826,8 @@ module Alpine
         &on_output : Symbol, String ->
       ) : Nil
         guest_config = transfer_config(config_path)
-        command = [
-          install_builder_command,
-          "alpine.iso validate #{shell_quote(guest_config)}",
-        ].join("\n")
+        install_builder_command(&on_output)
+        command = "alpine.iso validate #{shell_quote(guest_config)}"
         @guest_agent.execute_streaming(command, 1800.seconds, &on_output)
       end
       
@@ -1854,23 +1836,25 @@ module Alpine
         &on_output : Symbol, String ->
       ) : Nil
         guest_config = transfer_config(config_path)
+        install_builder_command(&on_output)
         @guest_agent.execute_streaming(
-          build_command(guest_config), 3600.seconds, &on_output
+          "alpine.iso build #{shell_quote(guest_config)}",
+          3600.seconds, &on_output
         )
       end
       
-      private def build_command(guest_config : String) : String
-        [
-          install_builder_command,
-          build_tools_command,
-          "alpine.iso build #{shell_quote(guest_config)}",
-        ].join("\n")
+      private def shell_quote(value : String) : String
+        "'" + value.gsub("'", "'\\''") + "'"
       end
     end
   
     module InstallBinary
-      private def install_builder_command : String
-        @binary_builder.command
+      private def install_builder_command(
+        &on_output : Symbol, String ->
+      ) : Nil
+        @apk_installer.install(
+          "alpine-iso", "ch1c0t/alpine.iso", "0.1.0", &on_output
+        )
       end
     end
   
@@ -1887,6 +1871,7 @@ module Alpine
         host_path = File.join(host_dir, "image.iso")
         guest_path = File.join("/mnt/shared", relative, "image.iso")
         guest_log = File.join("/mnt/shared", relative, "build.log")
+        install_builder_command(&on_output)
         command = build_to_shared_command(
           guest_config, guest_path, guest_log, settings
         )
@@ -1903,8 +1888,6 @@ module Alpine
         settings : MKISOConfig
       ) : String
         [
-          install_builder_command,
-          build_tools_command,
           "set +e",
           "build_output=$(alpine.iso build #{shell_quote(guest_config)} 2>&1)",
           "build_status=$?",
@@ -1930,28 +1913,15 @@ module Alpine
       end
     end
   
-    SOURCE_REPOSITORY = "https://github.com/ch1c0t/alpine.iso.git"
-    SOURCE_REVISION = "14031ad7ec5e31da53b85fd42eb09e443ec53761"
-    
-    BINARY = Alpine::Binary.new(
-      name: "alpine.iso",
-      repository: SOURCE_REPOSITORY,
-      revision: SOURCE_REVISION,
-      target: "src/bin/alpine.iso.cr",
-      install_path: "/usr/local/bin/alpine.iso",
-      packages: %w(pcre2-static yaml-static)
-    )
-    
     @guest_agent : Alpine::Agent::Bootstrap::GuestAgent
     @run : Alpine::Run
     @package_cache : Alpine::PackageCache?
     @shared_path : String
-    @binary_builder : Alpine::BinaryBuilder
+    @apk_installer : APKInstaller
     
     include ConfigTransfer
     include Execution
     include StageOutput
-    include BuilderTools
     include StagedBuild
     include InstallBinary
     
@@ -1959,13 +1929,15 @@ module Alpine
       @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
       @run : Alpine::Run,
       @package_cache : Alpine::PackageCache?,
-      @shared_path : String
+      @shared_path : String,
+      apk_installer : APKInstaller? = nil
     )
-      @binary_builder = Alpine::BinaryBuilder.new(BINARY, @package_cache)
+      @apk_installer = apk_installer ||
+        APKInstaller.new(@guest_agent, @run, @shared_path, @package_cache)
       Dir.mkdir_p(@shared_path)
     end
   end
-
+  
   class MKISOBuilder
     module Copy
       private def copy_iso(source, destination)
@@ -3105,45 +3077,69 @@ module Alpine
   end
 
   class RuntimeProbeInstaller
-    module ExecuteBuild
-      private def execute_build(
-        &on_output : Symbol, String ->
-      ) : Nil
-        script = File.join(@guest_directory, "source",
-          "build-alpine-runtime-probe.sh")
-        command = "sh '#{script}' '#{@guest_directory}'"
-        @guest_agent.execute_streaming(
-          command, 1800.seconds
-        ) do |stream, chunk|
-          record(stream, chunk, &on_output)
-        end
-      end
+    @apk_installer : APKInstaller
+    getter log_path : String
+    getter binary_path : String
+    
+    def initialize(
+      guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
+      run : Alpine::Run,
+      shared_path : String,
+      apk_installer : APKInstaller? = nil
+    )
+      @apk_installer = apk_installer ||
+        APKInstaller.new(guest_agent, run, shared_path)
+      @log_path = @apk_installer.log_path("alpine-runtime-probe")
+      @binary_path = "/usr/bin/alpine-runtime-probe"
     end
+    
+    def install(&on_output : Symbol, String ->) : Nil
+      @apk_installer.install(
+        "alpine-runtime-probe",
+        "ch1c0t/rust.alpine-runtime-probe",
+        "0.1.0",
+        &on_output
+      )
+    end
+  end
   
-    module Git
-      private def run_git(
-        arguments : Array(String),
-        &on_output : String ->
-      ) : Nil
-        yield("$ git #{arguments.join(" ")}\n")
-        output = IO::Memory.new
-        status = Process.run(
-          "git", arguments, output: output, error: output
-        )
-        result = output.to_s
-        yield(result) unless result.empty?
-        raise "git command failed: #{arguments.join(" ")}" unless
-          status.success?
+  class APKInstaller
+    module Command
+      private def install_command(name, repo, version) : String
+        tag = "v#{version}"
+        root = "https://github.com/#{repo}/releases/download/#{tag}"
+        apk = "#{root}/#{name}-x86_64.apk"
+        key_url = "#{root}/#{name}.rsa.pub"
+        key = "/etc/apk/keys/#{name}-#{version}.rsa.pub"
+        [
+          "set -eu",
+          "key='#{key}'",
+          "tmp=\"$key.tmp.$$\"",
+          "wget -qO \"$tmp\" '#{key_url}'",
+          "chmod 644 \"$tmp\"",
+          "mv -f \"$tmp\" \"$key\"",
+          apk_add_command(apk),
+        ].join("\n")
+      end
+      
+      private def apk_add_command(url : String) : String
+        if cache = @package_cache
+          "apk --cache-dir '#{cache.guest_directory}' " +
+            "--cache-predownload add --upgrade '#{url}'"
+        else
+          "apk add --no-cache --upgrade '#{url}'"
+        end
       end
     end
   
     module Output
       private def record(
+        path : String,
         stream : Symbol,
         chunk : String,
         &on_output : Symbol, String ->
       ) : Nil
-        File.open(@log_path, "a") do |file|
+        File.open(path, "a") do |file|
           file << "[#{stream}] " << chunk
           file.flush
         end
@@ -3151,117 +3147,50 @@ module Alpine
       end
     end
   
-    module PrepareSource
-      private def prepare_source(&on_output : String ->) : Nil
-        if @local_source
-          validate_source
-          return
-        end
-        source = @checkout_path
-        marker = File.join(source, ".git")
-        unless Dir.exists?(marker)
-          if Dir.exists?(source)
-            raise "Existing runtime probe source is not Git"
-          end
-          Dir.mkdir_p(File.dirname(source))
-          run_git(["clone", "--no-checkout",
-            SOURCE_REPOSITORY, source], &on_output)
-        end
-        run_git(["-C", source, "fetch", "--depth", "1",
-          "origin", SOURCE_REVISION], &on_output)
-        run_git(["-C", source, "checkout", "--force",
-          "--detach", "FETCH_HEAD"], &on_output)
-        validate_source
-      end
-    end
-  
-    module StageSource
-      private def stage_source : Nil
-        Dir.mkdir_p(@source_directory)
-        copy_tree(File.join(@checkout_path, "src"),
-          File.join(@source_directory, "src"))
-        script = "build-alpine-runtime-probe.sh"
-        File.copy(File.join(@checkout_path, script),
-          File.join(@source_directory, script))
+    module Install
+      def log_path(name : String) : String
+        File.join(@shared_path, "alpine", "packages", name,
+          @run.id, "install.log")
       end
       
-      private def copy_tree(source : String, target : String) : Nil
-        Dir.mkdir_p(target)
-        Dir.children(source).each do |entry|
-          from = File.join(source, entry)
-          to = File.join(target, entry)
-          if Dir.exists?(from)
-            copy_tree(from, to)
-          elsif File.file?(from)
-            File.copy(from, to)
-          end
+      def install(
+        name : String,
+        repo : String,
+        version : String,
+        &on_output : Symbol, String ->
+      ) : Nil
+        path = log_path(name)
+        Dir.mkdir_p(File.dirname(path))
+        File.write(path, "")
+        File.chmod(path, 0o600)
+        command = install_command(name, repo, version)
+        @guest_agent.execute_streaming(command, 1800.seconds) do
+          |stream, chunk|
+          record(path, stream, chunk, &on_output)
         end
-      end
-    end
-  
-    module ValidateSource
-      private def validate_source : Nil
-        entry = File.join(@checkout_path, "build-alpine-runtime-probe.sh")
-        main = File.join(@checkout_path, "src", "main.rs")
-        raise "Runtime probe source is incomplete" unless
-          File.file?(entry) && File.file?(main)
-      end
-    end
-  
-    module ZInstall
-      include ExecuteBuild
-      include Git
-      include Output
-      include PrepareSource
-      include StageSource
-      include ValidateSource
-      
-      def install(&on_output : Symbol, String ->) : Nil
-        Dir.mkdir_p(@directory)
-        File.write(@log_path, "")
-        File.chmod(@log_path, 0o600)
-        prepare_source { |chunk| record(:stdout, chunk, &on_output) }
-        stage_source
-        execute_build(&on_output)
       rescue error
-        message = "Runtime probe installation failed: #{error}"
-        record(:stderr, "#{message}\n", &on_output)
-        raise "#{message}. Shared log: #{@log_path}"
+        message = "APK installation failed for #{name}: #{error}"
+        record(path, :stderr, "#{message}\n", &on_output)
+        raise "#{message}. Shared log: #{path}"
       end
     end
   
-    SOURCE_REPOSITORY = "https://github.com/ch1c0t/" +
-      "rust.alpine-runtime-probe.git"
-    SOURCE_REVISION = "240415d4a10a7996fb5dd70cc894beb8ae86a2a1" +
-      "ca42a15c5d33906f9c7204b8"
     @guest_agent : Alpine::Agent::Bootstrap::GuestAgent
     @run : Alpine::Run
-    @checkout_path : String
-    @directory : String
-    @guest_directory : String
-    @source_directory : String
-    getter log_path : String
-    getter binary_path : String
-    include ZInstall
+    @shared_path : String
+    @package_cache : Alpine::PackageCache?
+    
+    include Command
+    include Output
+    include Install
+    
     def initialize(
       @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
       @run : Alpine::Run,
-      shared_path : String,
-      source_path : String? = nil
+      @shared_path : String,
+      @package_cache : Alpine::PackageCache? = nil
     )
-      @local_source = !source_path.nil?
-      @checkout_path = source_path || File.join(
-        Alpine::Run.state_directory, "sources", "runtime-probe"
-      )
-      @directory = File.join(
-        shared_path, "alpine", "runtime-probe", @run.id
-      )
-      @guest_directory = File.join(
-        "/mnt/shared", "alpine", "runtime-probe", @run.id
-      )
-      @source_directory = File.join(@directory, "source")
-      @log_path = File.join(@directory, "install.log")
-      @binary_path = File.join(@directory, "alpine-runtime-probe")
     end
   end
+
 end
