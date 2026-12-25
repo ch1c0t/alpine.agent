@@ -10,8 +10,8 @@ end
 private def package_command(context, arguments, update : Bool) : Nil
   name = arguments.shift?
   raise ArgumentError.new("Package name required") unless name
-  raise ArgumentError.new("Usage: #{update ? "update" : "add"} NAME") unless
-    arguments.empty?
+  usage = "Usage: #{update ? "update" : "add"} NAME"
+  raise ArgumentError.new(usage) unless arguments.empty?
   ensure_binary_guest
   action = update ? "Updating" : "Adding"
   context.puts("#{action} #{name}...")
@@ -24,4 +24,10 @@ private def package_command(context, arguments, update : Bool) : Nil
     @agent.add_package(name, &callback)
   end
   context.puts("#{name} is installed in the Alpine guest.")
+end
+
+private def ensure_binary_guest : Nil
+  return if @agent.guest_provisioned?
+  message = "Guest bootstrap is running; retry when it finishes"
+  raise message unless @agent.bootstrap
 end
