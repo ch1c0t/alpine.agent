@@ -1,3 +1,8 @@
+include PrepareSource
+include StageSource
+include ExecuteBuild
+include Output
+
 def install(&on_output : Symbol, String ->) : Nil
   Dir.mkdir_p(@directory)
   File.write(@log_path, "")
