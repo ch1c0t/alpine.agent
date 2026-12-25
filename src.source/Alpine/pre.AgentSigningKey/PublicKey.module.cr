@@ -1,5 +1,9 @@
 private def refresh_public_key : String
-  temporary : String = "#{public_path}.tmp.#{Process.pid}"
+  temporary = "#{public_path}.tmp.#{Process.pid}"
+  create_public_key(temporary)
+end
+
+private def create_public_key(temporary : String) : String
   run_openssl([
     "rsa", "-in", private_path, "-pubout", "-out", temporary
   ])
