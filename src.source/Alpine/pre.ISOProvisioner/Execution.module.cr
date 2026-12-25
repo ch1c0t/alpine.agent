@@ -3,10 +3,8 @@ def validate(
   &on_output : Symbol, String ->
 ) : Nil
   guest_config = transfer_config(config_path)
-  command = [
-    install_builder_command,
-    "alpine.iso validate #{shell_quote(guest_config)}",
-  ].join("\n")
+  install_builder_command(&on_output)
+  command = "alpine.iso validate #{shell_quote(guest_config)}"
   @guest_agent.execute_streaming(command, 1800.seconds, &on_output)
 end
 
@@ -15,15 +13,13 @@ def build(
   &on_output : Symbol, String ->
 ) : Nil
   guest_config = transfer_config(config_path)
+  install_builder_command(&on_output)
   @guest_agent.execute_streaming(
-    build_command(guest_config), 3600.seconds, &on_output
+    "alpine.iso build #{shell_quote(guest_config)}",
+    3600.seconds, &on_output
   )
 end
 
-private def build_command(guest_config : String) : String
-  [
-    install_builder_command,
-    build_tools_command,
-    "alpine.iso build #{shell_quote(guest_config)}",
-  ].join("\n")
+private def shell_quote(value : String) : String
+  "'" + value.gsub("'", "'\\''") + "'"
 end
