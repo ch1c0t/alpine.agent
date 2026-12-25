@@ -44,9 +44,16 @@ After the build-completion marker is received, the host transfers the
 private key directly through QEMU Guest Agent file I/O to
 `/run/alpine-agent/private/agent.rsa`. The guest uses
 `apk --sign-key ... mkpkg`, then verifies the resulting APK using an
-isolated keyring containing only the Agent public key. The APK is
-installed with `--no-network --force-non-repository`; the temporary key material and staging
-directory are removed after success or failure.
+isolated keyring containing only the Agent public key.
+
+For installation, the guest creates a temporary keyring from the public
+keys in `/etc/apk/keys/` and adds the Agent public key to it. The
+`apk add` transaction uses this combined keyring, so Alpine repository
+indexes remain verifiable while the local Agent-signed APK is trusted.
+Installation disables network access with `--no-network` and marks
+the local package as non-repository with `--force-non-repository`.
+The Agent-only verification keyring and temporary combined keyring
+are removed with the other signing material after success or failure.
 
 The public key fingerprint is included in the cache identity and
 manifest. Removing the private key or replacing it creates a new trust
