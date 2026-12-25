@@ -99,8 +99,12 @@ jobs:
                 verify "/tmp/$package.apk"
               apk adbdump --format json "/tmp/$package.apk" \
                 > "/tmp/$package.json"
+              echo "APK metadata for $package:"
+              cat "/tmp/$package.json"
               tr -d '[:space:]' < "/tmp/$package.json" \
                 > "/tmp/$package.compact.json"
+              echo "Compacted APK metadata:"
+              cat "/tmp/$package.compact.json"
               grep -Fq '"name":"'$package'"' \
                 "/tmp/$package.compact.json"
               grep -Fq '"arch":"'$(apk --print-arch)'"' \
