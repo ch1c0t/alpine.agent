@@ -91,7 +91,7 @@ jobs:
               install -m 755 "$binary" "$root/usr/bin/$executable"
               apk --sign-key /tmp/agent.rsa mkpkg \
                 --info "name:$package" \
-                --info "version:0.1.0_git0~1234567890abcdef-r0" \
+                --info "version:0.1.0_git0~1234567890abcdef1234567890abcd-r0" \
                 --info "arch:$(apk --print-arch)" \
                 --info "description:Agent-built $package" \
                 --files "$root" --output "/tmp/$package.apk"
@@ -104,6 +104,9 @@ jobs:
               grep -Fq '"name":"'$package'"' \
                 "/tmp/$package.compact.json"
               grep -Fq '"arch":"'$(apk --print-arch)'"' \
+                "/tmp/$package.compact.json"
+              grep -Fq \
+                '"version":"0.1.0_git0~1234567890abcdef1234567890abcd-r0"' \
                 "/tmp/$package.compact.json"
               apk --no-network --keys-dir /tmp/agent-keyring \
                 add "/tmp/$package.apk"

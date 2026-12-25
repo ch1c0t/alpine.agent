@@ -60,7 +60,9 @@ shared/alpine/apk-cache/agent/
 ```
 
 Each package entry includes the signed APK, a manifest, and a SHA-256
-checksum. A cache hit requires all of the following:
+checksum. The signed APK version embeds both the source revision and the first
+12 hexadecimal characters of the build-definition fingerprint. A cache
+hit requires all of the following:
 
 - the expected package, version, source fingerprint, build definition,
   Agent key fingerprint, and guest architecture in the manifest;

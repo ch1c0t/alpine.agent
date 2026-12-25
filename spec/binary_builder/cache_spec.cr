@@ -2,7 +2,7 @@ require "spec"
 require "../../src/alpine"
 
 describe Alpine::BinaryBuilder do
-  it "uses signed package metadata on cache hits" do
+  it "checks signed metadata for source and build fingerprints" do
     binary = Alpine::ISOProvisioner::BINARY
     command = Alpine::BinaryBuilder.new(
       binary, nil, "agent-key-id"
@@ -11,8 +11,8 @@ describe Alpine::BinaryBuilder do
     command.should contain("apk adbdump --format json")
     command.should contain(binary.package_name)
     command.should contain("verify")
-    command.should contain("version")
     command.should contain(binary.revision)
+    command.should contain(binary.fingerprint[0, 12])
     command.should contain("AGENT_APK_CACHE_HIT")
     command.should_not contain("/private/agent.rsa")
   end

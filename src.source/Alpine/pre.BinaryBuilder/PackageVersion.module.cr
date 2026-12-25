@@ -1,5 +1,6 @@
 private def apk_version : String
-  "#{@version}_git0~#{@binary.revision}-r0"
+  hash = @binary.revision + @binary.fingerprint[0, 12]
+  "#{@version}_git0~#{hash}-r0"
 end
 
 private def package_command : String

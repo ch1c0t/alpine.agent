@@ -22,7 +22,7 @@ private def cache_check : String
       "\"$metadata.compact\" && \\",
     "  grep -Fq '\"version\":\"#{apk_version}\"' " +
       "\"$metadata.compact\" && \\",
-    "  grep -Fq '\"arch\":\"$architecture\"' " +
+    "  grep -Fq \"\\\"arch\\\":\\\"$architecture\\\"\" " +
       "\"$metadata.compact\"; then",
   ].join("\n")
 end
