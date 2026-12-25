@@ -1,9 +1,20 @@
 def apk_add_command(packages : Array(String)) : String
-  if cache = @package_cache
-    cache.apk_add_command(packages)
-  else
-    "apk add --no-cache #{packages.join(" ")}"
-  end
+  list = packages.join(" ")
+  [
+    "release=\"$(cut -d. -f1,2 /etc/alpine-release)\"",
+    "architecture=\"$(apk --print-arch)\"",
+    "apk_cache='/mnt/shared/alpine/apk-cache/v'\"$release\"/\"$architecture\"",
+    "mkdir -p \"$apk_cache\"",
+    "if apk --no-network --cache-dir \"$apk_cache\" " +
+      "--cache-predownload add #{list}; then",
+    "  echo 'Using cached Alpine build dependencies'",
+    "else",
+    "  echo 'Refreshing Alpine indexes for build dependencies'",
+    "  apk --cache-dir \"$apk_cache\" update",
+    "  apk --cache-dir \"$apk_cache\" " +
+      "--cache-predownload add #{list}",
+    "fi",
+  ].join("\n")
 end
 
 private def compiler_packages : Array(String)
