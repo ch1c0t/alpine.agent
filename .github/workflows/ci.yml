@@ -40,6 +40,7 @@ jobs:
           docker run --rm alpine:3.25 sh -ec '
             apk add --no-cache crystal shards git binutils \
               gc-static pcre2-static yaml-static rust openssl
+            apk update
 
             git clone --depth 1 --branch main \
               https://github.com/ch1c0t/cmdd.git /tmp/cmdd
@@ -77,10 +78,13 @@ jobs:
             ! readelf -d alpine-runtime-probe 2>/dev/null | grep -q NEEDED
             ./alpine-runtime-probe
 
-            mkdir -p /tmp/agent-keyring
+            mkdir -p /tmp/agent-keyring /tmp/install-keyring
+            cp -a /etc/apk/keys/. /tmp/install-keyring/
             openssl genrsa -out /tmp/agent.rsa 2048
             openssl rsa -in /tmp/agent.rsa -pubout \
               -out /tmp/agent-keyring/agent.rsa.pub
+            cp /tmp/agent-keyring/agent.rsa.pub \
+              /tmp/install-keyring/agent.rsa.pub
 
             make_agent_apk() {
               package="$1"
@@ -114,7 +118,7 @@ jobs:
                   exit 1
                 }
               grep -Fq \
-                "\"version\":\"0.1.0_git0~1234567890abcdef1234567890abcd-r0\"" \
+                "\"version\":\"0.1.0_git0~1234567890abcdef1234567890abcdef1234567890abcd-r0\"" \
                 "/tmp/$package.compact.json" || {
                   echo "Signed APK has the wrong version: $package"
                   cat "/tmp/$package.json"
@@ -122,7 +126,7 @@ jobs:
                 }
               echo "Installing signed APK: $package"
               apk --no-network --force-non-repository \
-                --keys-dir /tmp/agent-keyring \
+                --keys-dir /tmp/install-keyring \
                 add "/tmp/$package.apk" || {
                   echo "Agent-signed APK installation failed: $package"
                   apk --help
