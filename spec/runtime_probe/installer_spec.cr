@@ -19,8 +19,8 @@ describe Alpine::RuntimeProbeInstaller do
       )
       installer.install { |_stream, _chunk| }
       staged = File.join(shared, "alpine", "runtime-probe", run.id)
-      File.read(File.join(staged, "source", "src", "main.rs"))
-        .should eq("fn main() {}")
+      staged_source = File.join(staged, "source", "src", "main.rs")
+      File.read(staged_source).should eq("fn main() {}")
       log = File.read(installer.log_path)
       log.should contain("cmdd build ")
       log.should contain("output")
