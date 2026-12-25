@@ -1,4 +1,4 @@
-def self.latest_snapshot(
+def latest_snapshot(
   binary : Alpine::Binary,
   shared_path : String
 ) : String?
@@ -15,14 +15,14 @@ def self.latest_snapshot(
   paths.max_by { |path| File.info(path).modification_time }
 end
 
-def self.available_source(
+def available_source(
   binary : Alpine::Binary,
   shared_path : String
 ) : String?
   latest_snapshot(binary, shared_path) || local_checkout(binary)
 end
 
-private def self.local_checkout(binary : Alpine::Binary) : String?
+private def local_checkout(binary : Alpine::Binary) : String?
   path = File.join(
     Alpine::Run.state_directory, "sources", binary.name
   )
