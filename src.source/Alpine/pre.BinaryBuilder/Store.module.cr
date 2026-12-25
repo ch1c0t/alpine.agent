@@ -2,7 +2,8 @@ private def store_package : String
   [
     "mkdir -p \"$cache_dir\"",
     "cache_tmp=\"$package.tmp.$$\"",
-    "install -m 644 '#{UNSIGNED_APK}' \"$cache_tmp\"",
+    "install -m 644 '#{Alpine::BinaryBuilder::SIGNED_APK}' " +
+      "\"$cache_tmp\"",
     "mv -f \"$cache_tmp\" \"$package\"",
     "checksum_tmp=\"$checksum.tmp.$$\"",
     "sha256sum \"$package\" > \"$checksum_tmp\"",
@@ -19,7 +20,8 @@ end
 private def manifest_fields : String
   [
     "printf 'format: %s\\npackage: %s\\nversion: %s\\nsource: %s\\n' " +
-      "'#{BUILD_FORMAT}' '#{@binary.package_name}' '#{apk_version}' " +
+      "'#{Alpine::BinaryBuilder::BUILD_FORMAT}' " +
+      "'#{@binary.package_name}' '#{apk_version}' " +
       "'#{@binary.revision}' > \"$manifest_tmp\"",
     "printf 'definition: %s\\narchitecture: %s\\nkey: %s\\n' " +
       "'#{@binary.fingerprint}' \"$architecture\" " +

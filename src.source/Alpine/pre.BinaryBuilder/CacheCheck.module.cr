@@ -2,7 +2,8 @@ private def cache_check : String
   [
     "if [ -s \"$package\" ] && [ -s \"$manifest\" ] && \\",
     "  [ -s \"$checksum\" ] && \\",
-    "  grep -Fxq 'format: #{BUILD_FORMAT}' \"$manifest\" && \\",
+    "  grep -Fxq 'format: #{Alpine::BinaryBuilder::BUILD_FORMAT}' " +
+      "\"$manifest\" && \\",
     "  grep -Fxq 'package: #{@binary.package_name}' " +
       "\"$manifest\" && \\",
     "  grep -Fxq 'version: #{apk_version}' \"$manifest\" && \\",
@@ -13,7 +14,7 @@ private def cache_check : String
     "  grep -Fxq \"architecture: $architecture\" " +
       "\"$manifest\" && \\",
     "  sha256sum -c \"$checksum\" >/dev/null 2>&1 && \\",
-    "  apk --keys-dir '#{KEYRING}' verify \"$package\" " +
-      ">/dev/null 2>&1; then",
+    "  apk --keys-dir '#{Alpine::BinaryBuilder::KEYRING}' " +
+      "verify \"$package\" >/dev/null 2>&1; then",
   ].join("\n")
 end

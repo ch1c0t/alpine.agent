@@ -6,5 +6,5 @@ def initialize(
 )
   suffix = "#{Process.pid}-#{Random.rand(1..99999999)}"
   @work = "/tmp/alpine-agent-build-#{suffix}"
-  @package_root = "#{@work}-root"
+  @package_root = "#{Alpine::BinaryBuilder::KEY_ROOT}/package-root"
 end

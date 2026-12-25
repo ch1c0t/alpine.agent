@@ -4,14 +4,12 @@ end
 
 private def package_command : String
   [
-    "install -Dm755 '#{@work}/bin/#{@binary.name}' " +
-      "'#{@package_root}#{@binary.install_path}'",
-    "apk mkpkg",
+    "apk --sign-key '#{Alpine::BinaryBuilder::PRIVATE_KEY}' mkpkg",
     "--info 'name:#{@binary.package_name}'",
     "--info 'version:#{apk_version}'",
     "--info \"arch:$(apk --print-arch)\"",
     "--info 'description:Agent-built #{@binary.name}'",
     "--files '#{@package_root}'",
-    "--output '#{UNSIGNED_APK}'",
+    "--output '#{Alpine::BinaryBuilder::SIGNED_APK}'",
   ].join(" \\\n  ")
 end

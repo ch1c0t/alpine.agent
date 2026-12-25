@@ -6,14 +6,15 @@ private def build : String
     "if ! id agent-build >/dev/null 2>&1; then " +
       "adduser -D -H -s /bin/sh agent-build; fi",
     "work='#{@work}'",
-    "package_root='#{@package_root}'",
-    "mkdir -p \"$work/home\" \"$work/bin\" \"$package_root\"",
-    "trap 'rm -rf \"$work\" \"$package_root\"' EXIT",
+    "rm -rf '#{@package_root}'",
+    "install -d -m 700 '#{@package_root}'",
+    "mkdir -p \"$work/home\" \"$work/bin\"",
+    "trap 'rm -rf \"$work\"' EXIT",
     source_checkout,
     "chown -R agent-build:agent-build '#{@work}'",
     build_script,
     verify_static,
-    package_command,
+    stage_package,
   ]
   commands.join("\n")
 end

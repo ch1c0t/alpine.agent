@@ -11,10 +11,12 @@ def update(
   build = staged_binary(binary, revision)
   builder = BinaryBuilder.new(build, @package_cache,
     key.fingerprint, version)
-  prepare_signing_area
   begin
-    writer.write(PUBLIC_KEY_PATH, key.public_key)
-    @guest_agent.execute("chmod 644 '#{PUBLIC_KEY_PATH}'")
+    prepare_signing_area
+    writer.write(Alpine::BinaryUpdater::PUBLIC_KEY_PATH, key.public_key)
+    @guest_agent.execute(
+      "chmod 644 '#{Alpine::BinaryUpdater::PUBLIC_KEY_PATH}'"
+    )
     ready = false
     cached = false
     @guest_agent.execute_streaming(

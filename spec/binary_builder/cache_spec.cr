@@ -12,7 +12,7 @@ describe Alpine::BinaryBuilder do
     command.should contain("apk --keys-dir")
     command.should contain(" verify ")
     command.should contain("AGENT_APK_CACHE_HIT")
-    command.should contain("AGENT_APK_READY")
+    command.should_not contain("/private/agent.rsa")
   end
 
   it "records the signing key and source in the cache manifest" do
@@ -24,6 +24,7 @@ describe Alpine::BinaryBuilder do
     command.should contain("source: ")
     command.should contain("sha256sum")
     command.should contain("apk --sign-key")
+    command.should contain("mkpkg")
     command.should contain("apk --keys-dir")
   end
 end
