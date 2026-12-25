@@ -1,115 +1,78 @@
-# Releasing the guest APK dependencies
+# Optional prebuilt guest APK cache
 
-The Agent installs three tools from versioned GitHub Release assets:
+`alpine.agent` no longer depends on GitHub Releases to install the
+runtime probe, cmdd, or alpine.iso. On each install it looks for a
+signed x86_64 APK and its matching public key in the shared APK cache.
+When either file is missing, it fetches the project's current `main`
+branch on the host and builds a static executable inside the guest.
 
-| Package | Source repository | Release tag | APK asset |
-|---|---|---|---|
-| Runtime probe | [rust.alpine-runtime-probe](https://github.com/ch1c0t/rust.alpine-runtime-probe) | v0.1.0 | alpine-runtime-probe-x86_64.apk |
-| Command runner | [cmdd](https://github.com/ch1c0t/cmdd) | v0.1.0 | cmdd-x86_64.apk |
-| ISO builder | [alpine.iso](https://github.com/ch1c0t/alpine.iso) | v0.1.0 | alpine-iso-x86_64.apk |
+## Shared cache layout
 
-The Agent installer also downloads the matching public signing key
-named <package>.rsa.pub from each release.
+For the default Alpine 3.25 x86_64 guest, the directory is:
 
-## Required order for the first release
+```text
+shared/alpine/apk-cache/v3.25/x86_64/
+```
 
-The package implementation PRs have already been merged:
-[rust.alpine-runtime-probe #2](https://github.com/ch1c0t/rust.alpine-runtime-probe/pull/2),
-[cmdd #4](https://github.com/ch1c0t/cmdd/pull/4), and
-[alpine.iso #8](https://github.com/ch1c0t/alpine.iso/pull/8).
+Optional prebuilt assets use these exact names:
 
-Before creating the first tags, merge the follow-up PRs that document
-the release process and publish the public signing keys:
+| Tool | APK | Public key |
+|---|---|---|
+| Runtime probe | `alpine-runtime-probe-x86_64.apk` | `alpine-runtime-probe.rsa.pub` |
+| cmdd | `cmdd-x86_64.apk` | `cmdd.rsa.pub` |
+| alpine.iso | `alpine-iso-x86_64.apk` | `alpine-iso.rsa.pub` |
 
-1. [rust.alpine-runtime-probe #3](https://github.com/ch1c0t/rust.alpine-runtime-probe/pull/3).
-2. [cmdd #5](https://github.com/ch1c0t/cmdd/pull/5).
-3. [alpine.iso #9](https://github.com/ch1c0t/alpine.iso/pull/9).
-4. Create and push the v0.1.0 tag in each package repository.
-5. Wait for each APK workflow to succeed and verify that its GitHub
-   Release contains both the APK and its .rsa.pub file.
-6. Then merge [alpine.agent PR #32](https://github.com/ch1c0t/alpine.agent/pull/32).
+Copy each APK and its matching key into that directory as a pair.
+The agent ignores an incomplete pair and takes the source-build path.
+APK signature verification remains enabled; do not substitute a key
+from a different build or publish a private signing key.
 
-The three package releases are independent, so their merge and tag
-operations can be performed in any order. The Agent integration is
-last because its release URLs must exist before the guest can install
-the packages.
+## Publishing optional APKs
 
-## Merge the package PRs
+Each package repository has an APK workflow that builds an APK and
+publishes the APK plus its public key on a tag. The release-preparation
+pull requests are:
 
-The PRs can be merged in GitHub, or with GitHub CLI:
+- [rust.alpine-runtime-probe #3](https://github.com/ch1c0t/rust.alpine-runtime-probe/pull/3)
+- [cmdd #5](https://github.com/ch1c0t/cmdd/pull/5)
+- [alpine.iso #9](https://github.com/ch1c0t/alpine.iso/pull/9)
 
-~~~sh
-gh pr merge 2 --repo ch1c0t/rust.alpine-runtime-probe --merge
-gh pr merge 4 --repo ch1c0t/cmdd --merge
-gh pr merge 8 --repo ch1c0t/alpine.iso --merge
-~~~
+After merging the relevant PR, create an annotated `v0.1.0` tag on
+the merged `main` branch and push it. For example:
 
-Make sure each PR's CI and APK checks are green before merging.
-
-## Tag each merged package
-
-For each package repository, update the local main branch to the
-merged commit, create the annotated tag, and push it. For example:
-
-~~~sh
-git clone https://github.com/ch1c0t/rust.alpine-runtime-probe.git
-cd rust.alpine-runtime-probe
+```sh
+git clone https://github.com/ch1c0t/cmdd.git
+cd cmdd
 git switch main
 git pull --ff-only origin main
 git tag -a v0.1.0 -m "Release v0.1.0"
 git push origin v0.1.0
-~~~
+```
 
-Repeat the same steps for the other repositories, changing the clone
-URL and directory:
+Repeat for the other package repositories. Check that the resulting
+GitHub Release contains both expected assets listed above, then copy
+them to the shared cache directory.
 
-- https://github.com/ch1c0t/cmdd.git
-- https://github.com/ch1c0t/alpine.iso.git
+## Source-build fallback
 
-Run the tag commands only after the relevant PR is merged. The tag
-must identify the reviewed commit on main, not an unmerged feature
-branch. Do not force-push or move a published tag.
+Without a complete cached APK/key pair, the agent refreshes these
+branches on the Debian host:
 
-## Verify each release
+- `https://github.com/ch1c0t/rust.alpine-runtime-probe.git` —
+  `main`, compiled with Alpine's `rustc`.
+- `https://github.com/ch1c0t/cmdd.git` — `main`, compiled with
+  Crystal and Shards.
+- `https://github.com/ch1c0t/alpine.iso.git` — `main`, compiled
+  with Crystal.
 
-Pushing a v* tag triggers that repository's APK workflow.
-It builds the APK in Alpine 3.25, installs and tests it, then creates
-a GitHub Release. The release workflow publishes two assets:
+The host stages an immutable source snapshot in
+`shared/alpine/bin/sources/<tool>/<fingerprint>/`. The guest builds
+and verifies a statically linked executable, then stores it under
+`shared/alpine/bin/<tool>/<fingerprint>/<architecture>/`. The
+manifest includes the source fingerprint, build definition,
+compiler version, and architecture. An unchanged source/toolchain
+reuses the cached executable.
 
-1. The signed x86_64 APK.
-2. The public signing key that matches that APK.
-
-Open each release and check that both assets are present:
-
-- [Runtime probe v0.1.0](https://github.com/ch1c0t/rust.alpine-runtime-probe/releases/tag/v0.1.0)
-- [cmdd v0.1.0](https://github.com/ch1c0t/cmdd/releases/tag/v0.1.0)
-- [alpine.iso v0.1.0](https://github.com/ch1c0t/alpine.iso/releases/tag/v0.1.0)
-
-Do not merge the Agent PR while any required release is missing or
-its APK workflow has failed.
-
-## Why merge, tag, and publish both files?
-
-The version in each package's packaging/APKBUILD is 0.1.0. The Agent
-installer uses that version to construct the GitHub Release URL with
-the v prefix. The tag therefore has to be exactly v0.1.0; a tag on
-an unmerged commit or a differently named tag will not satisfy the
-configured URL.
-
-A successful pull-request check uploads a run-scoped Actions artifact.
-That artifact is useful for CI inspection, but it is not the stable
-release URL the guest installer uses. The pushed tag runs the release
-workflow on the merged commit and publishes durable assets.
-
-The APK is signed by the key generated during that tagged build.
-The installer downloads the matching public key, installs it into
-/etc/apk/keys, and then asks APK to install the remote package.
-APK signature verification stays enabled. Publishing only the APK,
-or publishing a public key from a different build, would make this
-installation fail verification.
-
-The private signing key remains in the CI environment and must never
-be attached to a release or committed to the repository.
-
-For package-specific build and release details, see each package's
-docs/APK_RELEASE.md.
+The shared APK cache also stores compiler packages, so a later
+source build can reuse Crystal, Rust, Shards, and their dependencies.
+The host needs Git; it does not need the guest compilers.
