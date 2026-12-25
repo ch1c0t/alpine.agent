@@ -7,6 +7,7 @@ DEFAULT_ISO_FILENAME = "alpine-virt-3.25.1-x86_64.iso"
 @cmdd_provisioner : CMDDProvisioner
 @iso_provisioner : ISOProvisioner
 @binary_updater : BinaryUpdater
+@apk_installer : APKInstaller
 @runtime_probe_installer : RuntimeProbeInstaller
 @iso_build_mutex : Mutex
 @iso_build_running = false
