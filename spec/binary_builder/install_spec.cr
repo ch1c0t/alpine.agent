@@ -10,6 +10,6 @@ describe Alpine::BinaryBuilder do
     command.should contain("/mnt/shared/alpine/bin/alpine.iso/")
     command.should contain("install -m 755 \"$cache\"")
     command.should contain("mv -f \"$temporary\"")
-    command.should contain("/usr/local/bin/alpine.iso")
+    command.should contain("/usr/bin/alpine.iso")
   end
 end
