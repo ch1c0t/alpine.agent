@@ -16,8 +16,11 @@ Guest REPL:
   binary update NAME [PATH]   Stage, build, and install a binary.
   iso update [SOURCE_PATH]    Alias for binary update alpine.iso.
   cmdd update [SOURCE_PATH]   Alias for binary update cmdd.
+  runtime-probe install       Build and install the static Rust probe.
   iso validate CONFIG.yml     Validate inside the guest.
   iso build [CONFIG.yml]      Build; defaults to the QGA Virt config.
+
+Runtime probe logs are saved under shared/alpine/runtime-probe/<run-id>/.
 
 Set ALPINE_AGENT_REPL_FOCUS=false to keep the current Tmux client
 in its current pane. Switch to the REPL with:
