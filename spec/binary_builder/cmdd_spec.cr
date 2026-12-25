@@ -8,8 +8,7 @@ describe Alpine::BinaryBuilder do
     command = builder.command
     command.should contain("apk --no-network --cache-dir")
     command.should contain("/mnt/shared/alpine/apk-cache/v")
-    command.should contain("apk --cache-dir")
-    command.should contain("apk update")
+    command.should contain("apk --cache-dir \"$apk_cache\" update")
     command.should contain("SHARDS_CACHE_PATH")
     command.should contain("/mnt/shared/alpine/shards-cache")
     command.should contain("shards install --local")
