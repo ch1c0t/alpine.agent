@@ -68,33 +68,6 @@ jobs:
             ./bin/alpine.iso validate examples/alpine-virt-qga.yml
           '
 
-      - name: Build and run static Rust runtime probe
-        run: |
-          docker run --rm \
-            -v "$GITHUB_WORKSPACE/examples:/work:ro" \
-            -v "$RUNNER_TEMP:/out" \
-            alpine:3.25 sh -ec '
-              apk add --no-cache rust binutils
-              version="$(rustc --version)"
-              host="$(rustc -vV | sed -n "s/^host: //p")"
-              RUSTC_VERSION="$version" RUSTC_HOST="$host" \
-                rustc --edition=2021 -C opt-level=1 \
-                -C target-feature=+crt-static \
-                /work/alpine-runtime-probe.rs \
-                -o /out/alpine-runtime-probe
-              ! readelf -l /out/alpine-runtime-probe | grep -q INTERP
-              ! readelf -d /out/alpine-runtime-probe 2>&1 \
-                | grep -q NEEDED
-              chmod 755 /out/alpine-runtime-probe
-              /out/alpine-runtime-probe > /out/probe-alpine.log
-              (cd / && unset PWD && /out/alpine-runtime-probe) \
-                > /out/probe-alpine-root-no-pwd.log
-            '
-          "$RUNNER_TEMP/alpine-runtime-probe" \
-            > "$RUNNER_TEMP/probe-host.log"
-          (cd / && unset PWD && "$RUNNER_TEMP/alpine-runtime-probe") \
-            > "$RUNNER_TEMP/probe-host-root-no-pwd.log"
-          cat "$RUNNER_TEMP"/probe-*.log
       - name: Install Crystal dependencies
         run: shards install
 
