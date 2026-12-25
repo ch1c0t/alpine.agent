@@ -1,5 +1,9 @@
 def self.all : Array(Binary)
-  [ISOProvisioner::BINARY, CMDD::BINARY]
+  [
+    ISOProvisioner::BINARY,
+    RuntimeProbeInstaller::BINARY,
+    CMDD::BINARY,
+  ]
 end
 
 def self.fetch(name : String) : Binary
