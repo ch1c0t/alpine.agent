@@ -584,87 +584,87 @@ module Alpine
     end
   
     class CMDDProvisioner
-    module CMDDCommand
-      def cmdd_command : String
-        "cmdd"
-      end
-    end
-  
-    module CMDDPreparation
-      def prepare_cmdd : Nil
-        Alpine::CMDDBuildWindow.new(@run.cmdd_build_log_path).start
-        @run.bootstrap_step("install cmdd APK") do
-          @apk_installer.install("cmdd", "ch1c0t/cmdd", "0.1.0") do
-            |stream, chunk|
-            @run.record_cmdd_build_output(stream, chunk)
-          end
-        rescue error
-          raise "#{error.message}. Build log: #{@run.cmdd_build_log_path}"
-        ensure
-          @run.finish_cmdd_build_output
+      module CMDDCommand
+        def cmdd_command : String
+          "cmdd"
         end
       end
-    end
-  
-    module Execute
-      def execute_commands(commands_file : String) : Nil
-        source = File.expand_path(commands_file)
-        unless File.file?(source)
-          raise "Command YAML file does not exist: #{source}"
-        end
-      
-        relative = File.join("alpine", "cmdd", @run.id)
-        directory = File.join(@shared_path, relative)
-        Dir.mkdir_p(directory)
-        File.copy(source, File.join(directory, "commands.yml"))
-        guest_path = File.join("/mnt/shared", relative, "commands.yml")
-      
-        command = "cmdd #{guest_path}"
-        @run.bootstrap_step("run cmdd command list") do
-          @guest_agent.execute_streaming(
-            command, 1800.seconds
-          ) do |stream, chunk|
-            io = stream == :stderr ? STDERR : STDOUT
-            io.print(chunk)
-            io.flush
+    
+      module CMDDPreparation
+        def prepare_cmdd : Nil
+          Alpine::CMDDBuildWindow.new(@run.cmdd_build_log_path).start
+          @run.bootstrap_step("install cmdd APK") do
+            @apk_installer.install("cmdd", "ch1c0t/cmdd", "0.1.0") do
+              |stream, chunk|
+              @run.record_cmdd_build_output(stream, chunk)
+            end
+          rescue error
+            raise "#{error.message}. Build log: #{@run.cmdd_build_log_path}"
+          ensure
+            @run.finish_cmdd_build_output
           end
         end
       end
-    end
-  
-    @guest_agent : Alpine::Agent::Bootstrap::GuestAgent
-    @run : Alpine::Run
-    @package_cache : Alpine::PackageCache?
-    @shared_path : String
-    @installed = false
     
-    include CMDDPreparation
-    include CMDDCommand
-    include Execute
+      module Execute
+        def execute_commands(commands_file : String) : Nil
+          source = File.expand_path(commands_file)
+          unless File.file?(source)
+            raise "Command YAML file does not exist: #{source}"
+          end
+        
+          relative = File.join("alpine", "cmdd", @run.id)
+          directory = File.join(@shared_path, relative)
+          Dir.mkdir_p(directory)
+          File.copy(source, File.join(directory, "commands.yml"))
+          guest_path = File.join("/mnt/shared", relative, "commands.yml")
+        
+          command = "cmdd #{guest_path}"
+          @run.bootstrap_step("run cmdd command list") do
+            @guest_agent.execute_streaming(
+              command, 1800.seconds
+            ) do |stream, chunk|
+              io = stream == :stderr ? STDERR : STDOUT
+              io.print(chunk)
+              io.flush
+            end
+          end
+        end
+      end
     
-    def initialize(
-      @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
-      @run : Alpine::Run,
-      @package_cache : Alpine::PackageCache?,
-      @shared_path : String,
-      apk_installer : APKInstaller? = nil
-    )
-      @apk_installer = apk_installer ||
-        APKInstaller.new(@guest_agent, @run, @shared_path, @package_cache)
+      @guest_agent : Alpine::Agent::Bootstrap::GuestAgent
+      @run : Alpine::Run
+      @package_cache : Alpine::PackageCache?
+      @shared_path : String
+      @installed = false
+      
+      include CMDDPreparation
+      include CMDDCommand
+      include Execute
+      
+      def initialize(
+        @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
+        @run : Alpine::Run,
+        @package_cache : Alpine::PackageCache?,
+        @shared_path : String,
+        apk_installer : APKInstaller? = nil
+      )
+        @apk_installer = apk_installer ||
+          APKInstaller.new(@guest_agent, @run, @shared_path, @package_cache)
+      end
+      
+      def install : Nil
+        return if @installed
+        prepare_cmdd
+        @installed = true
+      end
+      
+      def run(commands_file : String) : Nil
+        raise "cmdd is not installed" unless @installed
+        execute_commands(commands_file)
+      end
     end
     
-    def install : Nil
-      return if @installed
-      prepare_cmdd
-      @installed = true
-    end
-    
-    def run(commands_file : String) : Nil
-      raise "cmdd is not installed" unless @installed
-      execute_commands(commands_file)
-    end
-  end
-  
   module ISO
       def default_iso_path(home : String = ENV.fetch("HOME")) : String
         File.expand_path(
@@ -934,16 +934,13 @@ module Alpine
     @cmdd_provisioner : CMDDProvisioner
     @iso_provisioner : ISOProvisioner
     @binary_updater : BinaryUpdater
-    @apk_installer : APKInstaller
     @runtime_probe_installer : RuntimeProbeInstaller
     @iso_build_mutex : Mutex
     @iso_build_running = false
     getter vm : QEMU::VM
     getter interaction : QEMU::Interaction
     getter run : Alpine::Run
-    def bootstrap : Bool
-      @bootstrapper.call
-    end
+    def bootstrap : Bool; @bootstrapper.call; end
     def guest_provisioned? : Bool
       @bootstrapper.provisioned?
     end
