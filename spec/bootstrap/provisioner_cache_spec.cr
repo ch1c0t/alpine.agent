@@ -3,7 +3,7 @@ require "../../src/alpine"
 require "../support/bootstrap"
 
 describe Alpine::Agent::CMDDProvisioner do
-  it "uses the shared APK cache for static build dependencies" do
+  it "installs the package through the shared APK cache" do
     SpecSupport.with_state_directory do |directory|
       cache = Alpine::PackageCache.new(directory, "3.25.1", "x86_64")
       events = [] of String
@@ -15,10 +15,10 @@ describe Alpine::Agent::CMDDProvisioner do
       provisioner.install
       command = events.last
       command.should contain("--cache-dir #{cache.guest_directory}")
-      command.should contain("binutils")
-      command.should contain("gc-static")
-      command.should contain("pcre2-static")
-      command.should contain("yaml-static")
+      command.should contain("--cache-predownload add --upgrade")
+      command.should contain("cmdd-0.1.0.apk")
+      command.should contain("cmdd.rsa.pub")
+      command.should_not contain("crystal build")
     end
   end
 end
