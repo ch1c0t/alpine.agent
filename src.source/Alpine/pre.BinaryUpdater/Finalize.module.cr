@@ -8,10 +8,10 @@ private def finalize_package(
 ) : Nil
   if ready
     writer.write(
-      Alpine::BinaryUpdater::PRIVATE_KEY_PATH, key.private_key
+      PRIVATE_KEY_PATH, key.private_key
     )
     @guest_agent.execute(
-      "chmod 600 '#{Alpine::BinaryUpdater::PRIVATE_KEY_PATH}'"
+      "chmod 600 '#{PRIVATE_KEY_PATH}'"
     )
     @guest_agent.execute_streaming(
       builder.sign_command, 1800.seconds, &on_output

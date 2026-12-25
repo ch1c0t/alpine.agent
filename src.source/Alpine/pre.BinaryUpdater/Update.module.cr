@@ -13,9 +13,9 @@ def update(
     key.fingerprint, version)
   begin
     prepare_signing_area
-    writer.write(Alpine::BinaryUpdater::PUBLIC_KEY_PATH, key.public_key)
+    writer.write(PUBLIC_KEY_PATH, key.public_key)
     @guest_agent.execute(
-      "chmod 644 '#{Alpine::BinaryUpdater::PUBLIC_KEY_PATH}'"
+      "chmod 644 '#{PUBLIC_KEY_PATH}'"
     )
     ready = false
     cached = false
