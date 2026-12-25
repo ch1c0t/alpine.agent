@@ -1,8 +1,3 @@
-def log_path(name : String) : String
-  File.join(@shared_path, "alpine", "packages", name,
-    @run.id, "install.log")
-end
-
 def install(
   name : String,
   binary : Binary,
@@ -15,17 +10,9 @@ def install(
     File.write(path, "")
     File.chmod(path, 0o600)
     if apk = cached_apk(name, version)
-      command = install_command(name, apk)
-      @guest_agent.execute_streaming(command, 1800.seconds) do |stream, chunk|
-        record(path, stream, chunk, &on_output)
-      end
+      install_cached(name, apk, path, &on_output)
     else
-      message = "No cached APK for #{name}; building from " +
-        "#{binary.branch}\n"
-      record(path, :stdout, message, &on_output)
-      @binary_updater.update(binary) do |stream, chunk|
-        record(path, stream, chunk, &on_output)
-      end
+      build_from_source(binary, path, &on_output)
     end
   rescue error
     message = "Guest binary setup failed for #{name}: #{error}"
@@ -34,12 +21,26 @@ def install(
   end
 end
 
-private def cached_apk(name, version) : String?
-  return unless cache = @package_cache
-  key = File.join(cache.host_directory, "#{name}.rsa.pub")
-  asset = File.join(cache.host_directory, "#{name}-x86_64.apk")
-  return asset if File.file?(asset) && File.file?(key)
-  pattern = File.join(cache.host_directory, "#{name}-#{version}-r*.apk")
-  apk = Dir.glob(pattern).first?
-  apk if apk && File.file?(key)
+private def build_from_source(
+  binary : Binary,
+  path : String,
+  &on_output : Symbol, String ->
+) : Nil
+  message = "No cached APK for #{binary.name}; building from "
+  record(path, :stdout, message + "#{binary.branch}\n", &on_output)
+  @binary_updater.update(binary) do |stream, chunk|
+    record(path, stream, chunk, &on_output)
+  end
+end
+
+private def install_cached(
+  name : String,
+  apk : String,
+  path : String,
+  &on_output : Symbol, String ->
+) : Nil
+  command = install_command(name, apk)
+  @guest_agent.execute_streaming(command, 1800.seconds) do |stream, chunk|
+    record(path, stream, chunk, &on_output)
+  end
 end
