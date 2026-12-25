@@ -35,15 +35,14 @@ jobs:
         with:
           crystal: 1.22.0
 
-      - name: Verify static guest binaries on Alpine
+      - name: Verify source builds from upstream main branches
         run: |
           docker run --rm alpine:3.25 sh -ec '
             apk add --no-cache crystal shards git binutils \
-              gc-static pcre2-static yaml-static
+              gc-static pcre2-static yaml-static rust
 
-            git clone https://github.com/ch1c0t/cmdd.git /tmp/cmdd
-            git -C /tmp/cmdd checkout --detach \
-              ad4b7233c0f52abfed0d37cfc1f3cf8bed5e1adf
+            git clone --depth 1 --branch main \
+              https://github.com/ch1c0t/cmdd.git /tmp/cmdd
             cd /tmp/cmdd
             mkdir -p bin
             shards install
@@ -53,11 +52,8 @@ jobs:
             ! readelf -d bin/cmdd 2>&1 | grep -q NEEDED
             ./bin/cmdd --version
 
-            git init /tmp/alpine.iso
-            git -C /tmp/alpine.iso fetch --depth 1 \
-              https://github.com/ch1c0t/alpine.iso.git \
-              d75c3d74055839da6658d328190bf6cfc1240ea4
-            git -C /tmp/alpine.iso checkout --detach FETCH_HEAD
+            git clone --depth 1 --branch main \
+              https://github.com/ch1c0t/alpine.iso.git /tmp/alpine.iso
             cd /tmp/alpine.iso
             test -f src/alpine_iso.cr
             mkdir -p bin
@@ -67,14 +63,19 @@ jobs:
             ! readelf -d bin/alpine.iso 2>&1 | grep -q NEEDED
             ./bin/alpine.iso validate examples/alpine-virt-qga.yml
 
-            git clone --no-checkout \
+            git clone --depth 1 --branch main \
               https://github.com/ch1c0t/rust.alpine-runtime-probe.git \
               /tmp/runtime-probe
-            git -C /tmp/runtime-probe fetch --depth 1 origin \
-              240415d4a10a7996fb5dd70cc894beb8ae86a2a1ca42a15c5d33906f9c7204b8
-            git -C /tmp/runtime-probe checkout --force \
-              --detach FETCH_HEAD
-            test -f /tmp/runtime-probe/src/main.rs
+            cd /tmp/runtime-probe
+            version=$(rustc --version)
+            host=$(rustc -vV | sed -n "s/^host: //p")
+            RUSTC_VERSION="$version" RUSTC_HOST="$host" \
+              rustc --edition=2021 -C opt-level=1 \
+              -C target-feature=+crt-static \
+              src/main.rs -o alpine-runtime-probe
+            ! readelf -l alpine-runtime-probe | grep -q INTERP
+            ! readelf -d alpine-runtime-probe 2>/dev/null | grep -q NEEDED
+            ./alpine-runtime-probe
           '
 
       - name: Install Crystal dependencies
