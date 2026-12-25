@@ -17,7 +17,7 @@ describe Alpine::AgentSigningKey do
       first.fingerprint.should eq(second.fingerprint)
       File.read(private_path).should eq(first.private_key)
       File.read(public_path).should eq(first.public_key)
-      first.fingerprint.should match(/\A[0-9a-f]{16}\z/)
+      first.fingerprint.should match(/\A[0-9a-f]{64}\z/)
     end
   end
 end

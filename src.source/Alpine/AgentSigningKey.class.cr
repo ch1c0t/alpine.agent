@@ -12,7 +12,7 @@ def initialize(state_directory : String)
   ensure_private_key
   @private_key = File.read(private_path)
   @public_key = refresh_public_key
-  @fingerprint = Digest::SHA256.hexdigest(@public_key)[0, 16]
+  @fingerprint = Digest::SHA256.hexdigest(@public_key)
 end
 
 private def private_path : String
