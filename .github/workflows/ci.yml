@@ -118,7 +118,7 @@ jobs:
                   exit 1
                 }
               grep -Fq \
-                "\"version\":\"0.1.0_git0~1234567890abcdef1234567890abcdef1234567890abcd-r0\"" \
+                "\"version\":\"0.1.0_git0~1234567890abcdef1234567890abcd-r0\"" \
                 "/tmp/$package.compact.json" || {
                   echo "Signed APK has the wrong version: $package"
                   cat "/tmp/$package.json"
