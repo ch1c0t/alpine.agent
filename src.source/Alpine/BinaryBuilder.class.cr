@@ -1,6 +1,6 @@
 CACHE_ROOT = "/mnt/shared/alpine/bin"
-BUILD_FORMAT = "1"
-COMMON_PACKAGES = %w(crystal git binutils gc-static)
+BUILD_FORMAT = "2"
+COMMON_PACKAGES = %w(git binutils)
 
 @binary : Binary
 @package_cache : PackageCache?
