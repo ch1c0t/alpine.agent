@@ -1,14 +1,19 @@
 # Agent-built guest tool APKs
 
 The runtime probe, `cmdd`, and `alpine.iso` are installed only as
-APKs built and signed by `alpine.agent`. Release assets, manually
-copied APKs, and public keys found in the shared directory are ignored.
+APKs built and signed by `alpine.agent`. Use `add NAME` to install a
+package and `update NAME` to refresh its source and install the current
+build. Both commands accept `runtime-probe`, `cmdd`, and `alpine.iso`.
+Release assets, manually copied APKs, and public keys found in the shared
+directory are ignored.
 
 ## Source and build
 
-Each install refreshes the configured upstream `main` branch on the
-Debian host, then stages an immutable source snapshot in the shared
-directory:
+Each package operation refreshes the configured upstream `main` branch
+on the Debian host, then stages an immutable source snapshot in the shared
+directory. The signed APK cache is checked using source, build definition,
+Agent key, version, and architecture. A valid hit is installed directly;
+a miss builds, signs, verifies, caches, and installs the APK:
 
 - `ch1c0t/rust.alpine-runtime-probe:main` — Rust, static musl build.
 - `ch1c0t/cmdd:main` — Crystal and Shards, static build.
