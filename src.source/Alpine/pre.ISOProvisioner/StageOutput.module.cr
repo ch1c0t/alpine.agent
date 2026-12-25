@@ -10,6 +10,7 @@ def build_to_shared(
   host_path = File.join(host_dir, "image.iso")
   guest_path = File.join("/mnt/shared", relative, "image.iso")
   guest_log = File.join("/mnt/shared", relative, "build.log")
+  install_builder_command(&on_output)
   command = build_to_shared_command(
     guest_config, guest_path, guest_log, settings
   )
