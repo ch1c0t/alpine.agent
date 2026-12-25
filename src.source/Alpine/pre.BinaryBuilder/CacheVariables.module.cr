@@ -9,5 +9,6 @@ private def cache_variables : String
     "package=\"$cache_dir/#{@binary.package_name}-#{apk_version}.apk\"",
     "manifest=\"$package.manifest\"",
     "checksum=\"$package.sha256\"",
+    "metadata='#{Alpine::BinaryBuilder::KEY_ROOT}/package.json'",
   ].join("\n")
 end

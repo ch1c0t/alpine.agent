@@ -97,6 +97,14 @@ jobs:
                 --files "$root" --output "/tmp/$package.apk"
               apk --keys-dir /tmp/agent-keyring \
                 verify "/tmp/$package.apk"
+              apk adbdump --format json "/tmp/$package.apk" \
+                > "/tmp/$package.json"
+              tr -d '[:space:]' < "/tmp/$package.json" \
+                > "/tmp/$package.compact.json"
+              grep -Fq '"name":"'$package'"' \
+                "/tmp/$package.compact.json"
+              grep -Fq '"arch":"'$(apk --print-arch)'"' \
+                "/tmp/$package.compact.json"
               apk --no-network --keys-dir /tmp/agent-keyring \
                 add "/tmp/$package.apk"
               test -x "/usr/bin/$executable"
