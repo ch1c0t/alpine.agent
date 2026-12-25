@@ -101,6 +101,14 @@ This boundary keeps the bootstrap easy to reason about: console commands exist
 only to bring up QGA; every later guest operation uses the same structured
 command API.
 
+## Guest APK release dependencies
+
+The runtime probe, cmdd, and alpine.iso are installed from versioned
+GitHub Releases. Their APKs and matching public signing keys must be
+published before the Agent integration is deployed. The initial merge,
+tag, verification, and dependency rationale are documented in
+[docs/GUEST_APK_RELEASES.md](docs/GUEST_APK_RELEASES.md).
+
 ## Install and run cmdd
 
 `alpine.agent boot` performs only the basic bootstrap described above. Use
