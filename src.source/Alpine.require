@@ -3,3 +3,6 @@ tmux_repl
 json
 yaml
 digest/sha256
+base64
+socket
+random
