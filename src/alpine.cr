@@ -955,6 +955,21 @@ module Alpine
   end
 
   class RuntimeProbeInstaller
+    module ExecuteBuild
+      private def execute_build(
+        &on_output : Symbol, String ->
+      ) : Nil
+        script = File.join(@guest_directory, "source",
+          "build-alpine-runtime-probe.sh")
+        command = "sh '#{script}' '#{@guest_directory}'"
+        @guest_agent.execute_streaming(
+          command, 1800.seconds
+        ) do |stream, chunk|
+          record(stream, chunk, &on_output)
+        end
+      end
+    end
+
     module Git
       private def run_git(
         arguments : Array(String),
@@ -972,19 +987,21 @@ module Alpine
       end
     end
 
-    module ValidateSource
-      private def validate_source : Nil
-        entry = File.join(@checkout_path, "build-alpine-runtime-probe.sh")
-        main = File.join(@checkout_path, "src", "main.rs")
-        raise "Runtime probe source is incomplete" unless
-          File.file?(entry) && File.file?(main)
+    module Output
+      private def record(
+        stream : Symbol,
+        chunk : String,
+        &on_output : Symbol, String ->
+      ) : Nil
+        File.open(@log_path, "a") do |file|
+          file << "[#{stream}] " << chunk
+          file.flush
+        end
+        on_output.call(stream, chunk)
       end
     end
 
     module PrepareSource
-      include Git
-      include ValidateSource
-      
       private def prepare_source(&on_output : String ->) : Nil
         if @local_source
           validate_source
@@ -1032,40 +1049,22 @@ module Alpine
       end
     end
 
-    module ExecuteBuild
-      private def execute_build(
-        &on_output : Symbol, String ->
-      ) : Nil
-        script = File.join(@guest_directory, "source",
-          "build-alpine-runtime-probe.sh")
-        command = "sh '#{script}' '#{@guest_directory}'"
-        @guest_agent.execute_streaming(
-          command, 1800.seconds
-        ) do |stream, chunk|
-          record(stream, chunk, &on_output)
-        end
+    module ValidateSource
+      private def validate_source : Nil
+        entry = File.join(@checkout_path, "build-alpine-runtime-probe.sh")
+        main = File.join(@checkout_path, "src", "main.rs")
+        raise "Runtime probe source is incomplete" unless
+          File.file?(entry) && File.file?(main)
       end
     end
 
-    module Output
-      private def record(
-        stream : Symbol,
-        chunk : String,
-        &on_output : Symbol, String ->
-      ) : Nil
-        File.open(@log_path, "a") do |file|
-          file << "[#{stream}] " << chunk
-          file.flush
-        end
-        on_output.call(stream, chunk)
-      end
-    end
-
-    module Install
+    module ZInstall
+      include ExecuteBuild
+      include Git
+      include Output
       include PrepareSource
       include StageSource
-      include ExecuteBuild
-      include Output
+      include ValidateSource
       
       def install(&on_output : Symbol, String ->) : Nil
         Dir.mkdir_p(@directory)
@@ -1093,7 +1092,7 @@ module Alpine
     @source_directory : String
     getter log_path : String
     getter binary_path : String
-    include Install
+    include ZInstall
     def initialize(
       @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
       @run : Alpine::Run,
