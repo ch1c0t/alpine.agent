@@ -17,7 +17,7 @@ describe Alpine::ISOProvisioner do
       builder.build(source) { |_stream, _chunk| }
 
       install = events.first
-      install.should contain("alpine-iso-0.1.0.apk")
+      install.should contain("alpine-iso-x86_64.apk")
       install.should contain("alpine-iso.rsa.pub")
       command = events.last
       command.should contain("alpine.iso build")
