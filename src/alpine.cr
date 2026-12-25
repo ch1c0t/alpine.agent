@@ -815,9 +815,34 @@ module Alpine
         end
       end
     
+      module Provisioners
+        private def initialize_provisioners(
+          guest_agent : Alpine::Agent::Bootstrap::GuestAgent
+        ) : Nil
+          @apk_installer = APKInstaller.new(
+            guest_agent, @run, @vm.shared_path, @package_cache
+          )
+          @cmdd_provisioner = CMDDProvisioner.new(
+            guest_agent, @run, @package_cache, @vm.shared_path,
+            @apk_installer
+          )
+          @iso_provisioner = ISOProvisioner.new(
+            guest_agent, @run, @package_cache, @vm.shared_path,
+            @apk_installer
+          )
+          @binary_updater = BinaryUpdater.new(
+            guest_agent, @package_cache, @vm.shared_path
+          )
+          @runtime_probe_installer = RuntimeProbeInstaller.new(
+            guest_agent, @run, @vm.shared_path, @apk_installer
+          )
+        end
+      end
+    
       include BootSource
       include GuestResources
       include CacheLogging
+      include Provisioners
       
       def initialize
         @run = Alpine::Run.new
@@ -839,19 +864,7 @@ module Alpine
           @vm, @interaction, @run, @package_cache
         )
         guest_agent = Bootstrap::QMPGuestAgent.new(@vm, @interaction)
-        @apk_installer = APKInstaller.new(
-          guest_agent, @run, @vm.shared_path, @package_cache
-        )
-        @cmdd_provisioner = CMDDProvisioner.new(guest_agent, @run,
-          @package_cache, @vm.shared_path, @apk_installer)
-        @iso_provisioner = ISOProvisioner.new(guest_agent, @run,
-          @package_cache, @vm.shared_path, @apk_installer)
-        @binary_updater = BinaryUpdater.new(
-          guest_agent, @package_cache, @vm.shared_path
-        )
-        @runtime_probe_installer = RuntimeProbeInstaller.new(
-          guest_agent, @run, @vm.shared_path, @apk_installer
-        )
+        initialize_provisioners(guest_agent)
         @iso_build_mutex = Mutex.new; @terminated = false
       end
     end
@@ -950,6 +963,96 @@ module Alpine
     include ISOValidation
     include ISOUpdate
     include Terminate
+  end
+
+  class APKInstaller
+    module Command
+      private def install_command(name, repo, version) : String
+        tag = "v#{version}"
+        root = "https://github.com/#{repo}/releases/download/#{tag}"
+        apk = "#{root}/#{name}-x86_64.apk"
+        key_url = "#{root}/#{name}.rsa.pub"
+        key = "/etc/apk/keys/#{name}-#{version}.rsa.pub"
+        [
+          "set -eu",
+          "key='#{key}'",
+          "tmp=\"$key.tmp.$$\"",
+          "wget -qO \"$tmp\" '#{key_url}'",
+          "chmod 644 \"$tmp\"",
+          "mv -f \"$tmp\" \"$key\"",
+          apk_add_command(apk),
+        ].join("\n")
+      end
+      
+      private def apk_add_command(url : String) : String
+        if cache = @package_cache
+          "apk --cache-dir '#{cache.guest_directory}' " +
+            "--cache-predownload add --upgrade '#{url}'"
+        else
+          "apk add --no-cache --upgrade '#{url}'"
+        end
+      end
+    end
+  
+    module Output
+      private def record(
+        path : String,
+        stream : Symbol,
+        chunk : String,
+        &on_output : Symbol, String ->
+      ) : Nil
+        File.open(path, "a") do |file|
+          file << "[#{stream}] " << chunk
+          file.flush
+        end
+        on_output.call(stream, chunk)
+      end
+    end
+  
+    module Install
+      def log_path(name : String) : String
+        File.join(@shared_path, "alpine", "packages", name,
+          @run.id, "install.log")
+      end
+      
+      def install(
+        name : String,
+        repo : String,
+        version : String,
+        &on_output : Symbol, String ->
+      ) : Nil
+        path = log_path(name)
+        Dir.mkdir_p(File.dirname(path))
+        File.write(path, "")
+        File.chmod(path, 0o600)
+        command = install_command(name, repo, version)
+        @guest_agent.execute_streaming(command, 1800.seconds) do
+          |stream, chunk|
+          record(path, stream, chunk, &on_output)
+        end
+      rescue error
+        message = "APK installation failed for #{name}: #{error}"
+        record(path, :stderr, "#{message}\n", &on_output)
+        raise "#{message}. Shared log: #{path}"
+      end
+    end
+  
+    @guest_agent : Alpine::Agent::Bootstrap::GuestAgent
+    @run : Alpine::Run
+    @shared_path : String
+    @package_cache : Alpine::PackageCache?
+    
+    include Command
+    include Output
+    include Install
+    
+    def initialize(
+      @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
+      @run : Alpine::Run,
+      @shared_path : String,
+      @package_cache : Alpine::PackageCache? = nil
+    )
+    end
   end
 
   class Binary
@@ -3103,94 +3206,5 @@ module Alpine
     end
   end
   
-  class APKInstaller
-    module Command
-      private def install_command(name, repo, version) : String
-        tag = "v#{version}"
-        root = "https://github.com/#{repo}/releases/download/#{tag}"
-        apk = "#{root}/#{name}-x86_64.apk"
-        key_url = "#{root}/#{name}.rsa.pub"
-        key = "/etc/apk/keys/#{name}-#{version}.rsa.pub"
-        [
-          "set -eu",
-          "key='#{key}'",
-          "tmp=\"$key.tmp.$$\"",
-          "wget -qO \"$tmp\" '#{key_url}'",
-          "chmod 644 \"$tmp\"",
-          "mv -f \"$tmp\" \"$key\"",
-          apk_add_command(apk),
-        ].join("\n")
-      end
-      
-      private def apk_add_command(url : String) : String
-        if cache = @package_cache
-          "apk --cache-dir '#{cache.guest_directory}' " +
-            "--cache-predownload add --upgrade '#{url}'"
-        else
-          "apk add --no-cache --upgrade '#{url}'"
-        end
-      end
-    end
-  
-    module Output
-      private def record(
-        path : String,
-        stream : Symbol,
-        chunk : String,
-        &on_output : Symbol, String ->
-      ) : Nil
-        File.open(path, "a") do |file|
-          file << "[#{stream}] " << chunk
-          file.flush
-        end
-        on_output.call(stream, chunk)
-      end
-    end
-  
-    module Install
-      def log_path(name : String) : String
-        File.join(@shared_path, "alpine", "packages", name,
-          @run.id, "install.log")
-      end
-      
-      def install(
-        name : String,
-        repo : String,
-        version : String,
-        &on_output : Symbol, String ->
-      ) : Nil
-        path = log_path(name)
-        Dir.mkdir_p(File.dirname(path))
-        File.write(path, "")
-        File.chmod(path, 0o600)
-        command = install_command(name, repo, version)
-        @guest_agent.execute_streaming(command, 1800.seconds) do
-          |stream, chunk|
-          record(path, stream, chunk, &on_output)
-        end
-      rescue error
-        message = "APK installation failed for #{name}: #{error}"
-        record(path, :stderr, "#{message}\n", &on_output)
-        raise "#{message}. Shared log: #{path}"
-      end
-    end
-  
-    @guest_agent : Alpine::Agent::Bootstrap::GuestAgent
-    @run : Alpine::Run
-    @shared_path : String
-    @package_cache : Alpine::PackageCache?
-    
-    include Command
-    include Output
-    include Install
-    
-    def initialize(
-      @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
-      @run : Alpine::Run,
-      @shared_path : String,
-      @package_cache : Alpine::PackageCache? = nil
-    )
-    end
-  end
 
 end
