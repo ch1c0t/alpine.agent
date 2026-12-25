@@ -8,7 +8,10 @@ describe Alpine::ISOProvisioner do
       events = [] of String
       run = Alpine::Run.new(directory)
       guest = SpecSupport::GuestAgent.new(events)
-      builder = Alpine::ISOProvisioner.new(guest, run, nil, directory)
+      installer = SpecSupport.apk_installer(guest, run, directory)
+      builder = Alpine::ISOProvisioner.new(
+        guest, run, nil, directory, installer
+      )
       missing = File.join(directory, "missing.yml")
 
       expect_raises(Exception, "YAML file not found") do

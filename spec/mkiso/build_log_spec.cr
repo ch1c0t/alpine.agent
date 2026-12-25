@@ -12,7 +12,10 @@ describe Alpine::ISOProvisioner do
       events = [] of String
       run = Alpine::Run.new(directory)
       guest = SpecSupport::GuestAgent.new(events)
-      builder = Alpine::ISOProvisioner.new(guest, run, nil, shared)
+      installer = SpecSupport.apk_installer(guest, run, shared)
+      builder = Alpine::ISOProvisioner.new(
+        guest, run, nil, shared, installer
+      )
 
       builder.build_to_shared(source) { |_stream, _chunk| }
 

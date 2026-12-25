@@ -8,9 +8,13 @@ describe Alpine::MKISOBuilder do
       shared = File.join(directory, "shared")
       Dir.mkdir_p(shared)
       run = Alpine::Run.new(directory)
-      stage = File.join(shared, "alpine", "mkiso", run.id, "image.iso")
-      guest = SpecSupport::GuestAgent.new([] of String, stage_path: stage)
-      provisioner = Alpine::ISOProvisioner.new(guest, run, nil, shared)
+      stage = File.join(shared, "alpine", "mkiso", run.id)
+      stage = File.join(stage, "image.iso")
+      guest = SpecSupport::GuestAgent.new([] of String,stage_path:stage)
+      installer = SpecSupport.apk_installer(guest, run, shared)
+      provisioner = Alpine::ISOProvisioner.new(
+        guest, run, nil, shared, installer
+      )
       config = File.join(directory, "iso.yml")
       File.write(config, "iso:\n  filename: custom.iso\n")
       destination = File.join(directory, "host.iso")
