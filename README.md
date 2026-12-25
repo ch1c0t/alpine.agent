@@ -164,8 +164,7 @@ including when installation fails.
 `cmdd` and `alpine.iso` follow the same cache-first behaviour. If a
 matching signed APK pair is absent, the agent builds from
 `ch1c0t/cmdd:main` or `ch1c0t/alpine.iso:main` and installs the
-static executable under `/usr/local/bin`. The ISO builder's normal
-runtime tools are installed by its own build/configuration workflow.
+static executable under `/usr/bin`, matching the APK package paths.
 All package setup logs use the shared package-log directory.
 
 For an ISO whose filename identifies its Alpine release and architecture,
