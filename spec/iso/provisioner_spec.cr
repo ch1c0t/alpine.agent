@@ -1,9 +1,10 @@
 require "spec"
 require "../../src/alpine"
 require "../support/bootstrap"
+require "../support/fake_binary_updater"
 
 describe Alpine::ISOProvisioner do
-  it "transfers configuration and validates the installed builder" do
+  it "builds from main when the cached APK is absent" do
     SpecSupport.with_state_directory do |directory|
       shared = File.join(directory, "shared")
       Dir.mkdir_p(shared)
@@ -13,18 +14,16 @@ describe Alpine::ISOProvisioner do
       events = [] of String
       run = Alpine::Run.new(directory)
       guest = SpecSupport::GuestAgent.new(events)
-      builder = Alpine::ISOProvisioner.new(guest, run, nil, shared)
+      updater = SpecSupport::FakeBinaryUpdater.new(guest, shared)
+      apk = Alpine::APKInstaller.new(guest, run, shared, nil, updater)
+      builder = Alpine::ISOProvisioner.new(guest, run, nil, shared, apk)
       output = [] of String
       builder.validate(source) { |_stream, chunk| output << chunk }
       relative = File.join("alpine", "iso", run.id, "config.yml")
       File.read(File.join(shared, relative)).should eq(content)
-      events.first.should contain("alpine-iso-x86_64.apk")
-      command = events.last
-      command.should contain("alpine.iso validate")
-      command.should_not contain("git -C")
-      command.should_not contain("crystal build")
-      command.should_not contain("shards install")
-      output.join.should contain("cmdd build output")
+      updater.names.should eq(["alpine.iso"])
+      events.last.should contain("alpine.iso validate")
+      output.join.should contain("built alpine.iso from main")
     end
   end
 end
