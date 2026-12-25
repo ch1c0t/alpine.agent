@@ -66,6 +66,15 @@ jobs:
             ! readelf -l bin/alpine.iso | grep -q INTERP
             ! readelf -d bin/alpine.iso 2>&1 | grep -q NEEDED
             ./bin/alpine.iso validate examples/alpine-virt-qga.yml
+
+            git clone --no-checkout \
+              https://github.com/ch1c0t/rust.alpine-runtime-probe.git \
+              /tmp/runtime-probe
+            git -C /tmp/runtime-probe fetch --depth 1 origin \
+              240415d4a10a7996fb5dd70cc894beb8ae86a2a1ca42a15c5d33906f9c7204b8
+            git -C /tmp/runtime-probe checkout --force \
+              --detach FETCH_HEAD
+            test -f /tmp/runtime-probe/src/main.rs
           '
 
       - name: Install Crystal dependencies
