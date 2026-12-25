@@ -1,9 +1,10 @@
 private def record(
+  path : String,
   stream : Symbol,
   chunk : String,
   &on_output : Symbol, String ->
 ) : Nil
-  File.open(@log_path, "a") do |file|
+  File.open(path, "a") do |file|
     file << "[#{stream}] " << chunk
     file.flush
   end

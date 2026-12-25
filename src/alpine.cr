@@ -3,8 +3,94 @@ require "tmux_repl"
 require "json"
 require "yaml"
 require "digest/sha256"
+require "base64"
+require "socket"
+require "random"
 
 module Alpine
+
+  class APKInstaller
+    module Install
+      def install(
+        name : String,
+        binary : Binary,
+        version : String,
+        &on_output : Symbol, String ->
+      ) : Nil
+        path = log_path(name)
+        begin
+          Dir.mkdir_p(File.dirname(path))
+          File.write(path, "")
+          File.chmod(path, 0o600)
+          build_agent_apk(binary, version, path, &on_output)
+        rescue error
+          message = "Agent APK installation failed for #{name}: #{error}"
+          record(path, :stderr, "#{message}\n", &on_output)
+          raise "#{message}. Shared log: #{path}"
+        end
+      end
+    end
+  
+    module LogPath
+      def log_path(name : String) : String
+        File.join(@shared_path, "alpine", "packages", name,
+          @run.id, "install.log")
+      end
+    end
+  
+    module Output
+      private def record(
+        path : String,
+        stream : Symbol,
+        chunk : String,
+        &on_output : Symbol, String ->
+      ) : Nil
+        File.open(path, "a") do |file|
+          file << "[#{stream}] " << chunk
+          file.flush
+        end
+        on_output.call(stream, chunk)
+      end
+    end
+  
+    module SourceBuild
+      private def build_agent_apk(
+        binary : Binary,
+        version : String,
+        path : String,
+        &on_output : Symbol, String ->
+      ) : Nil
+        message = "Building Agent-signed APK for "
+        record(path, :stdout,
+          message + "#{binary.name} from #{binary.branch}\n", &on_output)
+        @binary_updater.update(binary, nil, version) do |stream, chunk|
+          record(path, stream, chunk, &on_output)
+        end
+      end
+    end
+  
+    @guest_agent : Alpine::Agent::Bootstrap::GuestAgent
+    @run : Alpine::Run
+    @shared_path : String
+    @package_cache : Alpine::PackageCache?
+    @binary_updater : BinaryUpdater
+    
+    include Output
+    include Install
+    include LogPath
+    include SourceBuild
+    
+    def initialize(
+      @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
+      @run : Alpine::Run,
+      @shared_path : String,
+      @package_cache : Alpine::PackageCache? = nil,
+      binary_updater : BinaryUpdater? = nil
+    )
+      @binary_updater = binary_updater ||
+        BinaryUpdater.new(@guest_agent, @package_cache, @shared_path)
+    end
+  end
 
   class Agent
     module BinaryUpdate
@@ -563,6 +649,10 @@ module Alpine
         
         def initialize(@vm : QEMU::VM, @interaction : QEMU::Interaction)
         end
+        
+        def write_file(path : String, content : String) : Nil
+          GuestFileWriter.new(@vm.guest_agent_path).write(path, content)
+        end
       end
     end
   
@@ -586,25 +676,23 @@ module Alpine
     class CMDDProvisioner
       module CMDDCommand
         def cmdd_command : String
-          @binary_builder.command
+          "cmdd"
         end
       end
     
       module CMDDPreparation
         def prepare_cmdd : Nil
-          @run.bootstrap_step("prepare static cmdd") do
-            Alpine::CMDDBuildWindow.new(@run.cmdd_build_log_path).start
-            begin
-              @guest_agent.execute_streaming(
-                cmdd_command, 1800.seconds
-              ) do |stream, chunk|
-                @run.record_cmdd_build_output(stream, chunk)
-              end
-            rescue error
-              raise "#{error.message}. Build log: #{@run.cmdd_build_log_path}"
-            ensure
-              @run.finish_cmdd_build_output
+          Alpine::CMDDBuildWindow.new(@run.cmdd_build_log_path).start
+          @run.bootstrap_step("install cmdd") do
+            @apk_installer.install(
+              "cmdd", CMDD::BINARY, "0.1.0"
+            ) do |stream, chunk|
+              @run.record_cmdd_build_output(stream, chunk)
             end
+          rescue error
+            raise "#{error.message}. Build log: #{@run.cmdd_build_log_path}"
+          ensure
+            @run.finish_cmdd_build_output
           end
         end
       end
@@ -639,7 +727,7 @@ module Alpine
       @run : Alpine::Run
       @package_cache : Alpine::PackageCache?
       @shared_path : String
-      @binary_builder : Alpine::BinaryBuilder
+      @apk_installer : APKInstaller
       @installed = false
       
       include CMDDPreparation
@@ -650,11 +738,11 @@ module Alpine
         @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
         @run : Alpine::Run,
         @package_cache : Alpine::PackageCache?,
-        @shared_path : String
+        @shared_path : String,
+        apk_installer : APKInstaller? = nil
       )
-        @binary_builder = Alpine::BinaryBuilder.new(
-          Alpine::CMDD::BINARY, @package_cache
-        )
+        @apk_installer = apk_installer ||
+          APKInstaller.new(@guest_agent, @run, @shared_path, @package_cache)
       end
       
       def install : Nil
@@ -818,9 +906,35 @@ module Alpine
         end
       end
     
+      module Provisioners
+        private def build_provisioners(
+          guest_agent : Alpine::Agent::Bootstrap::GuestAgent
+        ) : Tuple(CMDDProvisioner, ISOProvisioner,
+          RuntimeProbeInstaller, APKInstaller)
+          key = AgentSigningKey.new(Alpine::Run.state_directory)
+          binary = BinaryUpdater.new(
+            guest_agent, @package_cache, @vm.shared_path, key
+          )
+          apk = APKInstaller.new(
+            guest_agent, @run, @vm.shared_path, @package_cache, binary
+          )
+          cmdd = CMDDProvisioner.new(
+            guest_agent, @run, @package_cache, @vm.shared_path, apk
+          )
+          iso = ISOProvisioner.new(
+            guest_agent, @run, @package_cache, @vm.shared_path, apk
+          )
+          probe = RuntimeProbeInstaller.new(
+            guest_agent, @run, @vm.shared_path, apk
+          )
+          {cmdd, iso, probe, apk}
+        end
+      end
+    
       include BootSource
       include GuestResources
       include CacheLogging
+      include Provisioners
       
       def initialize
         @run = Alpine::Run.new
@@ -842,15 +956,9 @@ module Alpine
           @vm, @interaction, @run, @package_cache
         )
         guest_agent = Bootstrap::QMPGuestAgent.new(@vm, @interaction)
-        @cmdd_provisioner = CMDDProvisioner.new(guest_agent, @run,
-          @package_cache, @vm.shared_path)
-        @iso_provisioner = ISOProvisioner.new(guest_agent, @run,
-          @package_cache, @vm.shared_path)
-        @binary_updater = BinaryUpdater.new(
-          guest_agent, @package_cache, @vm.shared_path
-        )
-        @runtime_probe_installer = RuntimeProbeInstaller.new(guest_agent,
-          @run, @vm.shared_path)
+        @cmdd_provisioner, @iso_provisioner,
+          @runtime_probe_installer, @apk_installer =
+            build_provisioners(guest_agent)
         @iso_build_mutex = Mutex.new; @terminated = false
       end
     end
@@ -871,6 +979,32 @@ module Alpine
         ensure
           @iso_build_mutex.synchronize { @iso_build_running = false }
         end
+      end
+    end
+  
+    module PackageManagement
+      def add_package(
+        name : String,
+        &on_output : Symbol, String ->
+      ) : Nil
+        install_package(name, &on_output)
+      end
+      
+      def update_package(
+        name : String,
+        &on_output : Symbol, String ->
+      ) : Nil
+        install_package(name, &on_output)
+      end
+      
+      private def install_package(
+        name : String,
+        &on_output : Symbol, String ->
+      ) : Nil
+        binary = BinaryCatalog.fetch(name)
+        @apk_installer.install(
+          binary.package_name, binary, "0.1.0", &on_output
+        )
       end
     end
   
@@ -920,16 +1054,14 @@ module Alpine
     @bootstrapper : Bootstrap
     @cmdd_provisioner : CMDDProvisioner
     @iso_provisioner : ISOProvisioner
-    @binary_updater : BinaryUpdater
     @runtime_probe_installer : RuntimeProbeInstaller
+    @apk_installer : APKInstaller
     @iso_build_mutex : Mutex
     @iso_build_running = false
     getter vm : QEMU::VM
     getter interaction : QEMU::Interaction
     getter run : Alpine::Run
-    def bootstrap : Bool
-      @bootstrapper.call
-    end
+    def bootstrap : Bool; @bootstrapper.call; end
     def guest_provisioned? : Bool
       @bootstrapper.provisioned?
     end
@@ -942,25 +1074,126 @@ module Alpine
     include CMDDIntegration
     include BinaryUpdate
     include RuntimeProbe
+    include PackageManagement
     include ISOBuildExecution
     include ISOBuild
     include MKISO
     include ISOValidation
-    include ISOUpdate
     include Terminate
   end
 
+  class AgentSigningKey
+    module Generate
+      private def ensure_private_key : Nil
+        temporary = "#{private_path}.tmp.#{Process.pid}"
+        create_private_key(temporary)
+      end
+      
+      private def create_private_key(temporary : String) : Nil
+        unless File.file?(private_path)
+          run_openssl(["genrsa", "-out", temporary, "2048"])
+          File.chmod(temporary, 0o600)
+          File.rename(temporary, private_path)
+        end
+        File.chmod(private_path, 0o600)
+      ensure
+        File.delete(temporary) if File.file?(temporary)
+      end
+      
+      private def run_openssl(arguments : Array(String)) : Nil
+        status = Process.run("openssl", arguments,
+          output: Process::Redirect::Close,
+          error: Process::Redirect::Close)
+        raise "OpenSSL failed to manage Agent signing key" unless
+          status.success?
+      end
+    end
+  
+    module PublicKey
+      private def refresh_public_key : String
+        temporary = "#{public_path}.tmp.#{Process.pid}"
+        create_public_key(temporary)
+      end
+      
+      private def create_public_key(temporary : String) : String
+        run_openssl([
+          "rsa", "-in", private_path, "-pubout", "-out", temporary
+        ])
+        File.chmod(temporary, 0o644)
+        File.rename(temporary, public_path)
+        File.read(public_path)
+      ensure
+        File.delete(temporary) if File.file?(temporary)
+      end
+      
+      private def public_path : String
+        File.join(@directory, "agent.rsa.pub")
+      end
+    end
+  
+    @directory : String
+    getter private_key : String
+    getter public_key : String
+    getter fingerprint : String
+    include Generate
+    include PublicKey
+    
+    def initialize(state_directory : String)
+      @directory = File.join(File.expand_path(state_directory), "keys")
+      Dir.mkdir_p(@directory)
+      File.chmod(@directory, 0o700)
+      ensure_private_key
+      @private_key = File.read(private_path)
+      @public_key = refresh_public_key
+      @fingerprint = Digest::SHA256.hexdigest(@public_key)
+    end
+    
+    private def private_path : String
+      File.join(@directory, "agent.rsa")
+    end
+  end
+
   class Binary
+    module Compiler
+      def rust? : Bool
+        target.ends_with?(".rs")
+      end
+      
+      def compiler_name : String
+        rust? ? "rustc" : "crystal"
+      end
+    end
+  
     module Fingerprint
       def fingerprint : String
+        flags = rust? ? "rustc --edition=2021 -C opt-level=1" :
+          "crystal --release --static --no-debug"
         definition = [
-          "format=1", name, repository, revision, branch, target,
-          install_path, "shards=#{shards}",
-          "packages=#{packages.join(",")}",
+          "format=3", name, package_name, repository, revision, branch, target,
+          install_path, compiler_name, "flags=#{flags}",
+          "shards=#{shards}", "packages=#{packages.join(",")}",
           source_path ? "source_path=#{source_path}" : "source_path=remote",
-          "flags=--release --static --no-debug",
         ].join("\n")
         Digest::SHA256.hexdigest(definition)
+      end
+    end
+  
+    module Initialize
+      def initialize(
+        @name : String,
+        @repository : String,
+        @revision : String,
+        @target : String,
+        @install_path : String,
+        @branch : String = "main",
+        @shards : Bool = false,
+        packages : Array(String) = [] of String,
+        @source_path : String? = nil,
+        package_name : String? = nil
+      )
+        @packages = packages.uniq.sort
+        @package_name = package_name || name.gsub(".", "-")
+        validate!
       end
     end
   
@@ -968,6 +1201,9 @@ module Alpine
       private def validate! : Nil
         raise ArgumentError.new("invalid binary name") unless
           name.matches?(/\A[a-z0-9][a-z0-9.-]*\z/)
+        unless package_name.matches?(/\A[a-z0-9][a-z0-9-]*\z/)
+          raise ArgumentError.new("invalid APK package name")
+        end
         valid_repo = /\Ahttps:\/\/[A-Za-z0-9._\/:+-]+\z/
         raise ArgumentError.new("invalid source repository") unless
           repository.matches?(valid_repo)
@@ -982,12 +1218,15 @@ module Alpine
           raise ArgumentError.new("invalid staged source path") unless
             path == expected
         end
-        valid_target = /\Asrc\/[A-Za-z0-9._\/-]+\.cr\z/
-        raise ArgumentError.new("invalid Crystal target") unless
-          valid_target.matches?(target) && !target.includes?("..")
-        valid_path = install_path.starts_with?("/usr/local/bin/")
+        valid_target = /\Asrc\/[A-Za-z0-9._\/-]+\.(cr|rs)\z/
+        unless valid_target.matches?(target) && !target.includes?("..")
+          raise ArgumentError.new("invalid source target")
+        end
+        valid_install = ["/usr/bin/", "/usr/local/bin/"].any? do |prefix|
+          install_path.starts_with?(prefix)
+        end
         raise ArgumentError.new("invalid installation path") unless
-          valid_path && File.basename(install_path) == name
+          valid_install && File.basename(install_path) == name
         packages.each do |package|
           valid = package.matches?(/\A[a-z0-9][a-z0-9-]*\z/)
           raise ArgumentError.new("invalid APK package") unless valid
@@ -996,6 +1235,7 @@ module Alpine
     end
   
     @name : String
+    @package_name : String
     @repository : String
     @revision : String
     @branch : String
@@ -1005,6 +1245,7 @@ module Alpine
     @packages : Array(String)
     @source_path : String?
     getter name : String
+    getter package_name : String
     getter repository : String
     getter revision : String
     getter branch : String
@@ -1015,111 +1256,138 @@ module Alpine
     getter source_path : String?
     include Fingerprint
     include Validate
-    
-    def initialize(
-      @name : String,
-      @repository : String,
-      @revision : String,
-      @target : String,
-      @install_path : String,
-      @branch : String = "main",
-      @shards : Bool = false,
-      packages : Array(String) = [] of String,
-      @source_path : String? = nil
-    )
-      @packages = packages.uniq.sort
-      validate!
-    end
+    include Compiler
+    include Initialize
   end
 
   class BinaryBuilder
     module Build
-      
       private def build : String
         commands = [
-          "  echo 'Cache miss; building static #{@binary.name}'",
-          "  echo 'Installing build dependencies'",
-          "  #{apk_add_command(compiler_packages)}",
-          "  echo 'Preparing source workspace'",
-          "  work=\"$(mktemp -d '/tmp/alpine-binary.XXXXXX')\"",
-          "  trap 'rm -rf \"$work\"' EXIT",
+          "echo 'Building Agent-signed APK for #{@binary.name}'",
+          "echo 'Installing build dependencies'",
+          apk_add_command(compiler_packages),
+          "if ! id agent-build >/dev/null 2>&1; then " +
+            "adduser -D -H -s /bin/sh agent-build; fi",
+          "work='#{@work}'",
+          "rm -rf '#{@package_root}'",
+          "install -d -m 700 '#{@package_root}'",
+          "mkdir -p \"$work/home\" \"$work/bin\"",
+          "trap 'rm -rf \"$work\"' EXIT",
+          source_checkout,
+          "chown -R agent-build:agent-build '#{@work}'",
+          build_script,
+          verify_static,
+          stage_package,
         ]
-        if source_path = @binary.source_path
-          commands << "  echo 'Copying staged source snapshot'"
-          commands << "  cp -R '#{source_path}/.' \"$work\""
-        else
-          commands.concat([
-            "  git init \"$work\" >/dev/null 2>&1",
-            "  echo 'Fetching pinned source revision'",
-            "  git -C \"$work\" fetch --depth 1 " +
-              "'#{@binary.repository}' '#{@binary.revision}'",
-            "  git -C \"$work\" checkout --detach FETCH_HEAD",
-          ])
-        end
-        commands << "  echo 'Source checkout ready'"
-        commands << "  cd \"$work\""
-        if @binary.shards
-          commands << "  echo 'Resolving Shards dependencies'"
-          commands << "  shards install"
-          commands << "  echo 'Shards dependencies installed'"
-        end
-        commands << "  echo 'Compiling static #{@binary.name}'"
-        commands.concat(compile_commands)
-        commands.concat(store_commands)
         commands.join("\n")
       end
     end
   
-    module Cache
-      private def cache_variables : String
-        root = File.join(CACHE_ROOT, @binary.name, @binary.revision)
+    module BuildScript
+      private def build_script : String
+        lines = ["set -eu", "export HOME='#{@work}/home'"]
+        lines << "cd '#{@work}'"
+        lines << "shards install" if @binary.shards
+        lines << compile_command
+        header = "cat > '#{@work}/build.sh' <<'AGENT_BUILD_SCRIPT'\n"
+        runner = "\nAGENT_BUILD_SCRIPT\n"
+        runner += "chmod 644 '#{@work}/build.sh'\n"
+        runner += "su -s /bin/sh -c 'sh #{@work}/build.sh' agent-build"
+        header + lines.join("\n") + runner
+      end
+    end
+  
+    module CacheCheck
+      private def cache_check : String
         [
-          "cache_dir='#{root}'/$(uname -m)",
-          "cache=\"$cache_dir/#{@binary.name}\"",
-          "manifest=\"$cache.manifest\"",
-          "checksum=\"$cache.sha256\"",
-          "compiler_version=" +
-            "\"$(crystal --version 2>/dev/null | sed -n '1p' || true)\"",
-          "compiler_matches=true",
-          "if [ -n \"$compiler_version\" ] && [ -f \"$manifest\" ]; then",
-          "  grep -Fxq \"compiler: $compiler_version\" " +
-            "\"$manifest\" || compiler_matches=false",
-          "fi",
+          "if [ -s \"$package\" ] && [ -s \"$manifest\" ] && \\",
+          "  [ -s \"$checksum\" ] && \\",
+          "  grep -Fxq 'format: #{Alpine::BinaryBuilder::BUILD_FORMAT}' " +
+            "\"$manifest\" && \\",
+          "  grep -Fxq 'package: #{@binary.package_name}' " +
+            "\"$manifest\" && \\",
+          "  grep -Fxq 'version: #{apk_version}' \"$manifest\" && \\",
+          "  grep -Fxq 'source: #{@binary.revision}' \"$manifest\" && \\",
+          "  grep -Fxq 'definition: #{@binary.fingerprint}' " +
+            "\"$manifest\" && \\",
+          "  grep -Fxq 'key: #{@key_fingerprint}' \"$manifest\" && \\",
+          "  grep -Fxq \"architecture: $architecture\" " +
+            "\"$manifest\" && \\",
+          "  sha256sum -c \"$checksum\" >/dev/null 2>&1 && \\",
+          "  apk --keys-dir '#{Alpine::BinaryBuilder::KEYRING}' " +
+            "verify \"$package\" >/dev/null 2>&1 && \\",
+          "  apk adbdump --format json \"$package\" > \"$metadata\" && \\",
+          "  tr -d '[:space:]' < \"$metadata\" > \"$metadata.compact\" && \\",
+          "  grep -Fq '\"name\":\"#{@binary.package_name}\"' " +
+            "\"$metadata.compact\" && \\",
+          "  grep -Fq '\"version\":\"#{apk_version}\"' " +
+            "\"$metadata.compact\" && \\",
+          "  grep -Fq \"\\\"arch\\\":\\\"$architecture\\\"\" " +
+            "\"$metadata.compact\"; then",
         ].join("\n")
       end
-      
-      private def cache_condition : String
+    end
+  
+    module CacheVariables
+      private def cache_variables : String
+        root = File.join(
+          Alpine::BinaryBuilder::CACHE_ROOT, @binary.package_name,
+          @binary.revision, @binary.fingerprint, @key_fingerprint, @version
+        )
         [
-          "if [ ! -s \"$cache\" ] || [ ! -x \"$cache\" ] || \\",
-          "  [ ! -f \"$manifest\" ] || [ ! -f \"$checksum\" ] || \\",
-          "  ! grep -Fxq 'format: #{BUILD_FORMAT}' \"$manifest\" || \\",
-          "  ! grep -Fxq 'source: #{@binary.revision}' \"$manifest\" || \\",
-          "  ! grep -Fxq \"architecture: $(uname -m)\" " +
-            "\"$manifest\" || \\",
-          "  ! grep -Fxq 'linkage: static' \"$manifest\" || \\",
-          "  ! grep -Fxq 'definition: #{@binary.fingerprint}' " +
-            "\"$manifest\" || \\",
-          "  [ \"$compiler_matches\" != true ] || \\",
-          "  ! (cd \"$cache_dir\" && sha256sum -c " +
-            "\"$(basename \"$checksum\")\" >/dev/null 2>&1); then",
+          "architecture=\"$(apk --print-arch)\"",
+          "cache_dir='#{root}/'\"$architecture\"",
+          "package=\"$cache_dir/#{@binary.package_name}-#{apk_version}.apk\"",
+          "manifest=\"$package.manifest\"",
+          "checksum=\"$package.sha256\"",
+          "metadata='#{Alpine::BinaryBuilder::KEY_ROOT}/package.json'",
+        ].join("\n")
+      end
+    end
+  
+    module Commands
+      def command : String
+        [
+          "set -eu", cache_variables, cache_check,
+          "  echo 'Using cached Agent-signed APK'",
+          install_package, "  echo AGENT_APK_CACHE_HIT",
+          "  exit 0", "fi", build, "echo AGENT_APK_READY",
         ].join("\n")
       end
     end
   
     module Compile
-      private def compile_commands : Array(String)
+      private def compile_command : String
+        if @binary.rust?
+          rust_command
+        else
+          "crystal build '#{@binary.target}' --release --static " +
+            "--no-debug -o 'bin/#{@binary.name}'"
+        end
+      end
+      
+      private def rust_command : String
         [
-          "  mkdir -p bin",
-          "  crystal build '#{@binary.target}' --release --static " +
-            "--no-debug -o 'bin/#{@binary.name}'",
-          "  echo 'Compilation completed'",
-          "  echo 'Verifying static linkage'",
-          "  readelf -l 'bin/#{@binary.name}' > program.headers",
-          "  readelf -d 'bin/#{@binary.name}' > program.dynamic",
-          "  ! grep -q INTERP program.headers",
-          "  ! grep -q NEEDED program.dynamic",
-          "  echo 'Static linkage verified'",
-        ]
+          "version=\"$(rustc --version)\"",
+          "host=\"$(rustc -vV | sed -n 's/^host: //p')\"",
+          "RUSTC_VERSION=\"$version\" RUSTC_HOST=\"$host\" \\",
+          "  rustc --edition=2021 -C opt-level=1 \\",
+          "  -C target-feature=+crt-static \\",
+          "  '#{@binary.target}' -o 'bin/#{@binary.name}'",
+        ].join("\n")
+      end
+      
+      private def verify_static : String
+        [
+          "test -s '#{@work}/bin/#{@binary.name}'",
+          "readelf -l '#{@work}/bin/#{@binary.name}' > " +
+            "'#{@work}/program.headers'",
+          "readelf -d '#{@work}/bin/#{@binary.name}' > " +
+            "'#{@work}/program.dynamic'",
+          "! grep -q INTERP '#{@work}/program.headers'",
+          "! grep -q NEEDED '#{@work}/program.dynamic'",
+        ].join("\n")
       end
     end
   
@@ -1133,99 +1401,183 @@ module Alpine
       end
       
       private def compiler_packages : Array(String)
-        packages = COMMON_PACKAGES + @binary.packages
-        packages << "shards" if @binary.shards
+        packages = %w(apk-tools binutils git) + @binary.packages
+        if @binary.rust?
+          packages << "rust"
+        else
+          packages.concat(%w(crystal gc-static))
+          packages << "shards" if @binary.shards
+        end
         packages.uniq.sort
       end
     end
   
+    module Initialize
+      def initialize(
+        @binary : Alpine::Binary,
+        @package_cache : Alpine::PackageCache?,
+        @key_fingerprint : String,
+        @version : String = "0.1.0"
+      )
+        suffix = "#{Process.pid}-#{Random.rand(1..99999999)}"
+        @work = "/tmp/alpine-agent-build-#{suffix}"
+        @package_root = "#{Alpine::BinaryBuilder::KEY_ROOT}/package-root"
+      end
+    end
+  
     module Install
-      private def install : String
-        destination = @binary.install_path
+      private def install_package : String
         [
-          "mkdir -p '#{File.dirname(destination)}'",
-          "temporary='#{destination}.tmp'.$$",
-          "install -m 755 \"$cache\" \"$temporary\"",
-          "mv -f \"$temporary\" '#{destination}'",
+          "apk del '#{@binary.package_name}' >/dev/null 2>&1 || true",
+          "install -d -m 755 '#{Alpine::BinaryBuilder::INSTALL_KEYRING}'",
+          "cp -a /etc/apk/keys/. " +
+            "'#{Alpine::BinaryBuilder::INSTALL_KEYRING}/'",
+          "install -m 644 '#{Alpine::BinaryBuilder::KEYRING}/agent.rsa.pub' " +
+            "'#{Alpine::BinaryBuilder::INSTALL_KEYRING}/agent.rsa.pub'",
+          "apk --no-network --force-non-repository --keys-dir " +
+            "'#{Alpine::BinaryBuilder::INSTALL_KEYRING}' add \"$package\"",
+        ].join("\n")
+      end
+    end
+  
+    module PackageVersion
+      private def apk_version : String
+        hash = @binary.revision + @binary.fingerprint
+        "#{@version}_git0~#{hash}-r0"
+      end
+      
+      private def package_command : String
+        [
+          "apk --sign-key '#{Alpine::BinaryBuilder::PRIVATE_KEY}' mkpkg",
+          "--info 'name:#{@binary.package_name}'",
+          "--info 'version:#{apk_version}'",
+          "--info \"arch:$(apk --print-arch)\"",
+          "--info 'description:Agent-built #{@binary.name}'",
+          "--files '#{@package_root}'",
+          "--output '#{Alpine::BinaryBuilder::SIGNED_APK}'",
+        ].join(" \\\n  ")
+      end
+    end
+  
+    module SignatureCommand
+      def sign_command : String
+        [
+          "set -eu", cache_variables,
+          package_command,
+          "apk --keys-dir '#{Alpine::BinaryBuilder::KEYRING}' " +
+            "verify '#{Alpine::BinaryBuilder::SIGNED_APK}'",
+          store_package, install_package,
+          "echo AGENT_APK_INSTALLED",
+        ].join("\n")
+      end
+    end
+  
+    module SourceCheckout
+      private def source_checkout : String
+        if path = @binary.source_path
+          "cp -R '#{path}/.' '#{@work}'"
+        else
+          [
+            "git init '#{@work}' >/dev/null 2>&1",
+            "git -C '#{@work}' fetch --depth 1 " +
+              "'#{@binary.repository}' '#{@binary.revision}'",
+            "git -C '#{@work}' checkout --detach FETCH_HEAD",
+          ].join(" && ")
+        end
+      end
+    end
+  
+    module StagePackage
+      private def stage_package : String
+        destination = "#{@package_root}#{@binary.install_path}"
+        [
+          "install -Dm755 '#{@work}/bin/#{@binary.name}' " +
+            "'#{destination}'",
+          "chown -R root:root '#{@package_root}'",
+          "chmod -R go-w '#{@package_root}'",
         ].join("\n")
       end
     end
   
     module Store
-      private def store_commands : Array(String)
+      private def store_package : String
         [
-          "  echo 'Storing cached binary'",
-          "  mkdir -p \"$cache_dir\"",
-          "  cache_tmp=\"$cache.tmp.$$\"",
-          "  install -m 755 'bin/#{@binary.name}' \"$cache_tmp\"",
-          "  mv -f \"$cache_tmp\" \"$cache\"",
-          "  (cd \"$cache_dir\" && sha256sum '#{@binary.name}' " +
-            "> '#{@binary.name}.sha256')",
-          "  compiler_version=\"$(crystal --version | sed -n '1p')\"",
-          "  manifest_tmp=\"$manifest.tmp.$$\"",
-          manifest_command,
-          "  mv -f \"$manifest_tmp\" \"$manifest\"",
-          "  echo 'Cached binary stored'",
-          "  cd /",
-        ]
+          "mkdir -p \"$cache_dir\"",
+          "cache_tmp=\"$package.tmp.$$\"",
+          "install -m 644 '#{Alpine::BinaryBuilder::SIGNED_APK}' " +
+            "\"$cache_tmp\"",
+          "mv -f \"$cache_tmp\" \"$package\"",
+          "checksum_tmp=\"$checksum.tmp.$$\"",
+          "sha256sum \"$package\" > \"$checksum_tmp\"",
+          "mv -f \"$checksum_tmp\" \"$checksum\"",
+          "compiler_version=\"$(#{@binary.compiler_name} --version | " +
+            "sed -n '1p')\"",
+          "shards_version=\"$(shards --version 2>/dev/null || true)\"",
+          "manifest_tmp=\"$manifest.tmp.$$\"",
+          manifest_fields,
+          "mv -f \"$manifest_tmp\" \"$manifest\"",
+        ].join("\n")
       end
       
-      private def manifest_command : String
+      private def manifest_fields : String
         [
-          "  printf 'format: %s\\nsource: %s\\narchitecture: %s\\n' " +
-            "'#{BUILD_FORMAT}' '#{@binary.revision}' \"$(uname -m)\" > " +
-            "\"$manifest_tmp\"",
-          "  printf 'linkage: static\\ndefinition: %s\\ncompiler: %s\\n' " +
-            "'#{@binary.fingerprint}' \"$compiler_version\" >> " +
-            "\"$manifest_tmp\"",
+          "printf 'format: %s\\npackage: %s\\nversion: %s\\nsource: %s\\n' " +
+            "'#{Alpine::BinaryBuilder::BUILD_FORMAT}' " +
+            "'#{@binary.package_name}' '#{apk_version}' " +
+            "'#{@binary.revision}' > \"$manifest_tmp\"",
+          "printf 'definition: %s\\narchitecture: %s\\nkey: %s\\n' " +
+            "'#{@binary.fingerprint}' \"$architecture\" " +
+            "'#{@key_fingerprint}' >> \"$manifest_tmp\"",
+          "printf 'compiler: %s\\nshards: %s\\n' " +
+            "\"$compiler_version\" \"$shards_version\" " +
+            ">> \"$manifest_tmp\"",
         ].join("\n")
       end
     end
   
-    CACHE_ROOT = "/mnt/shared/alpine/bin"
-    BUILD_FORMAT = "1"
-    COMMON_PACKAGES = %w(crystal git binutils gc-static)
-    
+    KEY_ROOT = "/run/alpine-agent"
+    CACHE_ROOT = "/mnt/shared/alpine/apk-cache/agent"
+    KEYRING = "#{KEY_ROOT}/keyring"
+    INSTALL_KEYRING = "#{KEY_ROOT}/install-keyring"
+    PRIVATE_KEY = "#{KEY_ROOT}/private/agent.rsa"
+    SIGNED_APK = "#{KEY_ROOT}/signed.apk"
+    BUILD_FORMAT = "3"
     @binary : Binary
-    @package_cache : PackageCache?
-    
+    @package_cache : Alpine::PackageCache?
+    @key_fingerprint : String
+    @version : String
+    @work : String
+    @package_root : String
     getter binary : Binary
-    
-    include Cache
-    include Compile
-    include Store
-    include Build
+    include CacheVariables
+    include CacheCheck
     include Dependencies
+    include Build
+    include BuildScript
+    include SourceCheckout
+    include Compile
+    include PackageVersion
+    include StagePackage
+    include Store
     include Install
-    
-    def initialize(
-      @binary : Binary,
-      @package_cache : PackageCache? = nil
-    )
-    end
-    
-    def command : String
-      [
-        "set -eu",
-        cache_variables,
-        cache_condition,
-        build,
-        "else",
-        "  echo 'Using cached static #{@binary.name} binary'",
-        "fi",
-        install,
-      ].join("\n")
-    end
+    include Initialize
+    include Commands
+    include SignatureCommand
   end
 
   class BinaryCatalog
     def self.all : Array(Binary)
-      [ISOProvisioner::BINARY, CMDD::BINARY]
+      [
+        ISOProvisioner::BINARY,
+        RuntimeProbeInstaller::BINARY,
+        CMDD::BINARY,
+      ]
     end
     
     def self.fetch(name : String) : Binary
+      name = "alpine-runtime-probe" if name == "runtime-probe"
       all.find { |binary| binary.name == name } ||
-        raise ArgumentError.new("Unknown binary: #{name}")
+        raise ArgumentError.new("Unknown package: #{name}")
     end
   end
 
@@ -1413,6 +1765,48 @@ module Alpine
   end
 
   class BinaryUpdater
+    module Finalize
+      private def finalize_package(
+        builder : BinaryBuilder,
+        ready : Bool,
+        cached : Bool,
+        key : AgentSigningKey,
+        &on_output : Symbol, String ->
+      ) : Nil
+        if ready
+          @guest_agent.write_file(
+            PRIVATE_KEY_PATH, key.private_key
+          )
+          @guest_agent.execute(
+            "chmod 600 '#{PRIVATE_KEY_PATH}'"
+          )
+          @guest_agent.execute_streaming(
+            builder.sign_command, 1800.seconds, &on_output
+          )
+        elsif !cached
+          raise "Agent APK build returned no completion marker"
+        end
+      end
+    end
+  
+    module SigningTransfer
+      private def prepare_signing_area : Nil
+        command = [
+          "rm -rf '/run/alpine-agent'",
+          "install -d -m 700 '/run/alpine-agent'",
+          "install -d -m 700 '/run/alpine-agent/keyring'",
+          "install -d -m 700 '/run/alpine-agent/private'",
+        ].join(" && ")
+        @guest_agent.execute(command)
+      end
+      
+      private def cleanup_signing_area : Nil
+        command = "rm -rf '/run/alpine-agent' && " +
+          "test ! -e '/run/alpine-agent'"
+        @guest_agent.execute(command)
+      end
+    end
+  
     module StagedBinary
       private def staged_binary(
         binary : Alpine::Binary,
@@ -1420,11 +1814,11 @@ module Alpine
       ) : Alpine::Binary
         path = "/mnt/shared/alpine/bin/sources/#{binary.name}/#{revision}"
         Alpine::Binary.new(
-          name: binary.name, repository: binary.repository,
-          revision: revision, target: binary.target,
-          install_path: binary.install_path, branch: binary.branch,
-          shards: binary.shards, packages: binary.packages,
-          source_path: path
+          name: binary.name, package_name: binary.package_name,
+          repository: binary.repository, revision: revision,
+          target: binary.target, install_path: binary.install_path,
+          branch: binary.branch, shards: binary.shards,
+          packages: binary.packages, source_path: path
         )
       end
     end
@@ -1433,32 +1827,59 @@ module Alpine
       def update(
         binary : Alpine::Binary,
         source_path : String? = nil,
+        version : String = "0.1.0",
         &on_output : Symbol, String ->
       ) : String
+        key = @signing_key
         source = BinarySourceUpdater.new(binary, @shared_path, source_path)
-        revision = source.update do |chunk|
-          on_output.call(:stdout, chunk)
-        end
+        revision = source.update { |chunk| on_output.call(:stdout, chunk) }
         build = staged_binary(binary, revision)
-        builder = BinaryBuilder.new(build, @package_cache)
-        @guest_agent.execute_streaming(
-          builder.command, 1800.seconds, &on_output
-        )
+        builder = BinaryBuilder.new(build, @package_cache,
+          key.fingerprint, version)
+        begin
+          prepare_signing_area
+          @guest_agent.write_file(PUBLIC_KEY_PATH, key.public_key)
+          @guest_agent.execute(
+            "chmod 644 '#{PUBLIC_KEY_PATH}'"
+          )
+          ready = false
+          cached = false
+          @guest_agent.execute_streaming(
+            builder.command, 1800.seconds
+          ) do |stream, chunk|
+            ready ||= chunk.includes?("AGENT_APK_READY")
+            cached ||= chunk.includes?("AGENT_APK_CACHE_HIT")
+            on_output.call(stream, chunk)
+          end
+          finalize_package(builder, ready, cached, key, &on_output)
+        ensure
+          cleanup_signing_area
+        end
         revision
       end
     end
   
+    KEY_ROOT = "/run/alpine-agent"
+    PUBLIC_KEY_PATH = "#{KEY_ROOT}/keyring/agent.rsa.pub"
+    PRIVATE_KEY_PATH = "#{KEY_ROOT}/private/agent.rsa"
     @guest_agent : Alpine::Agent::Bootstrap::GuestAgent
     @package_cache : Alpine::PackageCache?
     @shared_path : String
+    @signing_key : AgentSigningKey
     include Update
     include StagedBinary
+    include SigningTransfer
+    include Finalize
     
     def initialize(
       @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
       @package_cache : Alpine::PackageCache?,
-      @shared_path : String
+      @shared_path : String,
+      signing_key : AgentSigningKey? = nil
     )
+      @signing_key = signing_key || AgentSigningKey.new(
+        Alpine::Run.state_directory
+      )
     end
   end
 
@@ -1623,7 +2044,7 @@ module Alpine
       repository: SOURCE_REPOSITORY,
       revision: SOURCE_REVISION,
       target: "src/bin/cmdd.cr",
-      install_path: "/usr/local/bin/cmdd",
+      install_path: "/usr/bin/cmdd",
       shards: true,
       packages: %w(pcre2-static yaml-static)
     )
@@ -1762,6 +2183,69 @@ module Alpine
     extend Output
   end
 
+  class GuestFileWriter
+    module Request
+      private def synchronize(socket : UNIXSocket) : Nil
+        id = Random.rand(1..Int32::MAX)
+        result = request(socket, "guest-sync", {"id" => JSON::Any.new(id)})
+        raise "QEMU Guest Agent synchronization failed" unless
+          result.as_i == id
+      end
+      
+      private def request(
+        socket : UNIXSocket,
+        command : String,
+        arguments : Hash(String, JSON::Any)? = nil
+      ) : JSON::Any
+        payload = {"execute" => JSON::Any.new(command)}
+        payload["arguments"] = JSON::Any.new(arguments) if arguments
+        socket.puts(payload.to_json)
+        line = socket.gets || raise "QEMU Guest Agent disconnected"
+        data = JSON.parse(line).as_h
+        raise "QEMU Guest Agent error: #{data["error"]}" if data["error"]?
+        data["return"]? || raise "QEMU Guest Agent response has no return"
+      end
+    end
+  
+    module Write
+      def write(path : String, content : String) : Nil
+        UNIXSocket.open(@socket_path) do |socket|
+          synchronize(socket)
+          handle = request(socket, "guest-file-open", {
+            "path" => JSON::Any.new(path),
+            "mode" => JSON::Any.new("w"),
+          }).as_i64
+          begin
+            write_content(socket, handle, content)
+          ensure
+            request(socket, "guest-file-close", {
+              "handle" => JSON::Any.new(handle),
+            })
+          end
+        end
+      end
+      
+      private def write_content(
+        socket : UNIXSocket, handle : Int64, content : String
+      ) : Nil
+        data = request(socket, "guest-file-write", {
+          "handle" => JSON::Any.new(handle),
+          "buf-b64" => JSON::Any.new(Base64.strict_encode(content.to_slice)),
+        }).as_h
+        count = data["count"]?.try(&.as_i) || 0_i64
+        raise "Incomplete QEMU Guest Agent file transfer" unless
+          count == content.bytesize.to_i64
+      end
+    end
+  
+    @socket_path : String
+    include Request
+    include Write
+    
+    def initialize(@socket_path : String)
+    end
+  end
+
   class ISOBuildWindow
     SESSION = "=alpine"
     NAME = "iso-build"
@@ -1802,24 +2286,6 @@ module Alpine
   end
 
   class ISOProvisioner
-    module BuilderTools
-      private def apk_add_command(packages : Array(String)) : String
-        @binary_builder.apk_add_command(packages)
-      end
-      
-      private def shell_quote(value : String) : String
-        "'" + value.gsub("'", "'\\''") + "'"
-      end
-      
-      private def build_tools_command : String
-        packages = %w(
-          alpine-sdk alpine-conf git grub-efi mtools squashfs-tools
-          xorriso openssl coreutils fakeroot
-        )
-        apk_add_command(packages)
-      end
-    end
-  
     module ConfigTransfer
       private def transfer_config(config_path : String) : String
         source = File.expand_path(config_path)
@@ -1842,10 +2308,8 @@ module Alpine
         &on_output : Symbol, String ->
       ) : Nil
         guest_config = transfer_config(config_path)
-        command = [
-          install_builder_command,
-          "alpine.iso validate #{shell_quote(guest_config)}",
-        ].join("\n")
+        install_builder_command(&on_output)
+        command = "alpine.iso validate #{shell_quote(guest_config)}"
         @guest_agent.execute_streaming(command, 1800.seconds, &on_output)
       end
       
@@ -1854,23 +2318,25 @@ module Alpine
         &on_output : Symbol, String ->
       ) : Nil
         guest_config = transfer_config(config_path)
+        install_builder_command(&on_output)
         @guest_agent.execute_streaming(
-          build_command(guest_config), 3600.seconds, &on_output
+          "alpine.iso build #{shell_quote(guest_config)}",
+          3600.seconds, &on_output
         )
       end
       
-      private def build_command(guest_config : String) : String
-        [
-          install_builder_command,
-          build_tools_command,
-          "alpine.iso build #{shell_quote(guest_config)}",
-        ].join("\n")
+      private def shell_quote(value : String) : String
+        "'" + value.gsub("'", "'\\''") + "'"
       end
     end
   
     module InstallBinary
-      private def install_builder_command : String
-        @binary_builder.command
+      private def install_builder_command(
+        &on_output : Symbol, String ->
+      ) : Nil
+        @apk_installer.install(
+          "alpine-iso", BINARY, "0.1.0", &on_output
+        )
       end
     end
   
@@ -1887,6 +2353,7 @@ module Alpine
         host_path = File.join(host_dir, "image.iso")
         guest_path = File.join("/mnt/shared", relative, "image.iso")
         guest_log = File.join("/mnt/shared", relative, "build.log")
+        install_builder_command(&on_output)
         command = build_to_shared_command(
           guest_config, guest_path, guest_log, settings
         )
@@ -1903,8 +2370,6 @@ module Alpine
         settings : MKISOConfig
       ) : String
         [
-          install_builder_command,
-          build_tools_command,
           "set +e",
           "build_output=$(alpine.iso build #{shell_quote(guest_config)} 2>&1)",
           "build_status=$?",
@@ -1932,36 +2397,35 @@ module Alpine
   
     SOURCE_REPOSITORY = "https://github.com/ch1c0t/alpine.iso.git"
     SOURCE_REVISION = "14031ad7ec5e31da53b85fd42eb09e443ec53761"
-    
     BINARY = Alpine::Binary.new(
       name: "alpine.iso",
+      package_name: "alpine-iso",
       repository: SOURCE_REPOSITORY,
       revision: SOURCE_REVISION,
       target: "src/bin/alpine.iso.cr",
-      install_path: "/usr/local/bin/alpine.iso",
+      install_path: "/usr/bin/alpine.iso",
       packages: %w(pcre2-static yaml-static)
     )
-    
     @guest_agent : Alpine::Agent::Bootstrap::GuestAgent
     @run : Alpine::Run
     @package_cache : Alpine::PackageCache?
     @shared_path : String
-    @binary_builder : Alpine::BinaryBuilder
-    
+    @apk_installer : APKInstaller
     include ConfigTransfer
     include Execution
     include StageOutput
-    include BuilderTools
     include StagedBuild
     include InstallBinary
-    
     def initialize(
       @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
       @run : Alpine::Run,
       @package_cache : Alpine::PackageCache?,
-      @shared_path : String
+      @shared_path : String,
+      apk_installer : APKInstaller? = nil
     )
-      @binary_builder = Alpine::BinaryBuilder.new(BINARY, @package_cache)
+      @apk_installer = apk_installer || APKInstaller.new(
+        @guest_agent, @run, @shared_path, @package_cache
+      )
       Dir.mkdir_p(@shared_path)
     end
   end
@@ -2329,29 +2793,12 @@ module Alpine
         private def register_binary(repl) : Nil
           repl.on_command("binary") do |context, arguments|
             action = arguments.shift?
-            case action
-            when "list"
-              raise ArgumentError.new("Usage: binary list") unless
-                arguments.empty?
-              @agent.binary_definitions.each do |binary|
-                context.puts(binary.name)
-              end
-            when "update"
-              update_binary_command(context, arguments)
-            else
-              raise ArgumentError.new(
-                "Usage: binary list | binary update NAME [SOURCE_PATH]"
-              )
+            unless action == "list" && arguments.empty?
+              raise ArgumentError.new("Usage: binary list")
             end
-          end
-        end
-        
-        private def register_cmdd_update(repl) : Nil
-          repl.on_command("cmdd") do |context, arguments|
-            action = arguments.shift?
-            raise ArgumentError.new("Usage: cmdd update [SOURCE_PATH]") unless
-              action == "update"
-            update_binary_command(context, arguments, "cmdd")
+            @agent.binary_definitions.each do |binary|
+              context.puts(binary.name)
+            end
           end
         end
       end
@@ -2426,11 +2873,8 @@ module Alpine
               validate_iso(context, arguments)
             when "build"
               build_iso(context, arguments)
-            when "update"
-              update_binary_command(context, arguments, "alpine.iso")
             else
-              usage = "Usage: iso update | "
-              usage += "iso validate CONFIG.yml | "
+              usage = "Usage: iso validate CONFIG.yml | "
               usage += "iso build [CONFIG.yml]"
               raise ArgumentError.new(usage)
             end
@@ -2507,6 +2951,42 @@ module Alpine
         end
       end
     
+      module PackageManagement
+        private def register_package_management(repl) : Nil
+          repl.on_command("add") do |context, arguments|
+            package_command(context, arguments, false)
+          end
+          repl.on_command("update") do |context, arguments|
+            package_command(context, arguments, true)
+          end
+        end
+        
+        private def package_command(context, arguments, update : Bool) : Nil
+          name = arguments.shift?
+          raise ArgumentError.new("Package name required") unless name
+          usage = "Usage: #{update ? "update" : "add"} NAME"
+          raise ArgumentError.new(usage) unless arguments.empty?
+          ensure_binary_guest
+          action = update ? "Updating" : "Adding"
+          context.puts("#{action} #{name}...")
+          callback = ->(stream : Symbol, chunk : String) {
+            context.write(chunk)
+          }
+          if update
+            @agent.update_package(name, &callback)
+          else
+            @agent.add_package(name, &callback)
+          end
+          context.puts("#{name} is installed in the Alpine guest.")
+        end
+        
+        private def ensure_binary_guest : Nil
+          return if @agent.guest_provisioned?
+          message = "Guest bootstrap is running; retry when it finishes"
+          raise message unless @agent.bootstrap
+        end
+      end
+    
       module RuntimeProbe
         private def register_runtime_probe(repl) : Nil
           repl.on_command("runtime-probe") do |context, arguments|
@@ -2516,7 +2996,7 @@ module Alpine
               raise ArgumentError.new("Usage: runtime-probe install")
             end
             ensure_binary_guest
-            context.puts("Installing static Rust runtime probe...")
+            context.puts("Installing Rust runtime probe APK...")
             @agent.install_runtime_probe do |_stream, chunk|
               context.write(chunk)
             end
@@ -2558,8 +3038,7 @@ module Alpine
       include ISOBuild
       include DefaultISOBuild
       include Binary
-      include UpdateBinary
-      include RuntimeProbe
+      include PackageManagement
       
       def initialize(
         @agent : Agent,
@@ -2578,8 +3057,7 @@ module Alpine
         register_font(repl)
         register_iso(repl)
         register_binary(repl)
-        register_cmdd_update(repl)
-        register_runtime_probe(repl)
+        register_package_management(repl)
       end
     end
   
@@ -3105,163 +3583,32 @@ module Alpine
   end
 
   class RuntimeProbeInstaller
-    module ExecuteBuild
-      private def execute_build(
-        &on_output : Symbol, String ->
-      ) : Nil
-        script = File.join(@guest_directory, "source",
-          "build-alpine-runtime-probe.sh")
-        command = "sh '#{script}' '#{@guest_directory}'"
-        @guest_agent.execute_streaming(
-          command, 1800.seconds
-        ) do |stream, chunk|
-          record(stream, chunk, &on_output)
-        end
-      end
-    end
-  
-    module Git
-      private def run_git(
-        arguments : Array(String),
-        &on_output : String ->
-      ) : Nil
-        yield("$ git #{arguments.join(" ")}\n")
-        output = IO::Memory.new
-        status = Process.run(
-          "git", arguments, output: output, error: output
-        )
-        result = output.to_s
-        yield(result) unless result.empty?
-        raise "git command failed: #{arguments.join(" ")}" unless
-          status.success?
-      end
-    end
-  
-    module Output
-      private def record(
-        stream : Symbol,
-        chunk : String,
-        &on_output : Symbol, String ->
-      ) : Nil
-        File.open(@log_path, "a") do |file|
-          file << "[#{stream}] " << chunk
-          file.flush
-        end
-        on_output.call(stream, chunk)
-      end
-    end
-  
-    module PrepareSource
-      private def prepare_source(&on_output : String ->) : Nil
-        if @local_source
-          validate_source
-          return
-        end
-        source = @checkout_path
-        marker = File.join(source, ".git")
-        unless Dir.exists?(marker)
-          if Dir.exists?(source)
-            raise "Existing runtime probe source is not Git"
-          end
-          Dir.mkdir_p(File.dirname(source))
-          run_git(["clone", "--no-checkout",
-            SOURCE_REPOSITORY, source], &on_output)
-        end
-        run_git(["-C", source, "fetch", "--depth", "1",
-          "origin", SOURCE_REVISION], &on_output)
-        run_git(["-C", source, "checkout", "--force",
-          "--detach", "FETCH_HEAD"], &on_output)
-        validate_source
-      end
-    end
-  
-    module StageSource
-      private def stage_source : Nil
-        Dir.mkdir_p(@source_directory)
-        copy_tree(File.join(@checkout_path, "src"),
-          File.join(@source_directory, "src"))
-        script = "build-alpine-runtime-probe.sh"
-        File.copy(File.join(@checkout_path, script),
-          File.join(@source_directory, script))
-      end
-      
-      private def copy_tree(source : String, target : String) : Nil
-        Dir.mkdir_p(target)
-        Dir.children(source).each do |entry|
-          from = File.join(source, entry)
-          to = File.join(target, entry)
-          if Dir.exists?(from)
-            copy_tree(from, to)
-          elsif File.file?(from)
-            File.copy(from, to)
-          end
-        end
-      end
-    end
-  
-    module ValidateSource
-      private def validate_source : Nil
-        entry = File.join(@checkout_path, "build-alpine-runtime-probe.sh")
-        main = File.join(@checkout_path, "src", "main.rs")
-        raise "Runtime probe source is incomplete" unless
-          File.file?(entry) && File.file?(main)
-      end
-    end
-  
-    module ZInstall
-      include ExecuteBuild
-      include Git
-      include Output
-      include PrepareSource
-      include StageSource
-      include ValidateSource
-      
-      def install(&on_output : Symbol, String ->) : Nil
-        Dir.mkdir_p(@directory)
-        File.write(@log_path, "")
-        File.chmod(@log_path, 0o600)
-        prepare_source { |chunk| record(:stdout, chunk, &on_output) }
-        stage_source
-        execute_build(&on_output)
-      rescue error
-        message = "Runtime probe installation failed: #{error}"
-        record(:stderr, "#{message}\n", &on_output)
-        raise "#{message}. Shared log: #{@log_path}"
-      end
-    end
-  
-    SOURCE_REPOSITORY = "https://github.com/ch1c0t/" +
-      "rust.alpine-runtime-probe.git"
-    SOURCE_REVISION = "240415d4a10a7996fb5dd70cc894beb8ae86a2a1" +
-      "ca42a15c5d33906f9c7204b8"
-    @guest_agent : Alpine::Agent::Bootstrap::GuestAgent
-    @run : Alpine::Run
-    @checkout_path : String
-    @directory : String
-    @guest_directory : String
-    @source_directory : String
+    BINARY = Alpine::Binary.new(
+      name: "alpine-runtime-probe",
+      repository: "https://github.com/ch1c0t/rust.alpine-runtime-probe.git",
+      revision: "240415d4a10a7996fb5dd70cc894beb8ae86a2a1",
+      target: "src/main.rs",
+      install_path: "/usr/bin/alpine-runtime-probe"
+    )
+    
+    @apk_installer : APKInstaller
     getter log_path : String
     getter binary_path : String
-    include ZInstall
+    
     def initialize(
-      @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
-      @run : Alpine::Run,
+      guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
+      run : Alpine::Run,
       shared_path : String,
-      source_path : String? = nil
+      apk_installer : APKInstaller? = nil
     )
-      @local_source = !source_path.nil?
-      @checkout_path = source_path || File.join(
-        Alpine::Run.state_directory, "sources", "runtime-probe"
-      )
-      @directory = File.join(
-        shared_path, "alpine", "runtime-probe", @run.id
-      )
-      @guest_directory = File.join(
-        "/mnt/shared", "alpine", "runtime-probe", @run.id
-      )
-      @source_directory = File.join(@directory, "source")
-      @log_path = File.join(@directory, "install.log")
-      @binary_path = File.join(@directory, "alpine-runtime-probe")
+      @apk_installer = apk_installer ||
+        APKInstaller.new(guest_agent, run, shared_path)
+      @log_path = @apk_installer.log_path(BINARY.name)
+      @binary_path = BINARY.install_path
+    end
+    
+    def install(&on_output : Symbol, String ->) : Nil
+      @apk_installer.install(BINARY.name, BINARY, "0.1.0", &on_output)
     end
   end
 end

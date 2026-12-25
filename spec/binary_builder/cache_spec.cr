@@ -2,15 +2,31 @@ require "spec"
 require "../../src/alpine"
 
 describe Alpine::BinaryBuilder do
-  it "checks source, compiler, definition, and checksum" do
+  it "checks signed metadata for source and build fingerprints" do
     binary = Alpine::ISOProvisioner::BINARY
-    command = Alpine::BinaryBuilder.new(binary, nil).command
+    builder = Alpine::BinaryBuilder.new(
+      binary, nil, "agent-key-id"
+    )
+    command = builder.command
+    command.should contain("/apk-cache/agent/alpine-iso/")
+    command.should contain("apk adbdump --format json")
+    command.should contain("key: agent-key-id")
+    command.should contain(binary.package_name)
+    command.should contain("verify")
+    command.should contain(binary.revision)
+    command.should contain(binary.fingerprint)
+    command.should contain("AGENT_APK_CACHE_HIT")
+    command.should_not contain("/private/agent.rsa")
+  end
 
-    command.should contain("format: 1")
-    command.should contain("source: #{binary.revision}")
-    command.should contain("architecture: $(uname -m)")
-    command.should contain("definition: #{binary.fingerprint}")
-    command.should contain("compiler: $compiler_version")
-    command.should contain("sha256sum -c")
+  it "stores and verifies the signed APK" do
+    builder = Alpine::BinaryBuilder.new(
+      Alpine::ISOProvisioner::BINARY, nil, "agent-key-id"
+    )
+    command = builder.sign_command
+    command.should contain("sha256sum")
+    command.should contain("apk --sign-key")
+    command.should contain("mkpkg")
+    command.should contain("verify")
   end
 end

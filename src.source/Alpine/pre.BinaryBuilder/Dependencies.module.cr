@@ -7,7 +7,12 @@ def apk_add_command(packages : Array(String)) : String
 end
 
 private def compiler_packages : Array(String)
-  packages = COMMON_PACKAGES + @binary.packages
-  packages << "shards" if @binary.shards
+  packages = %w(apk-tools binutils git) + @binary.packages
+  if @binary.rust?
+    packages << "rust"
+  else
+    packages.concat(%w(crystal gc-static))
+    packages << "shards" if @binary.shards
+  end
   packages.uniq.sort
 end

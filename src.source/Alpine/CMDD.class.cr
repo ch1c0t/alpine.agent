@@ -6,7 +6,7 @@ BINARY = Alpine::Binary.new(
   repository: SOURCE_REPOSITORY,
   revision: SOURCE_REVISION,
   target: "src/bin/cmdd.cr",
-  install_path: "/usr/local/bin/cmdd",
+  install_path: "/usr/bin/cmdd",
   shards: true,
   packages: %w(pcre2-static yaml-static)
 )

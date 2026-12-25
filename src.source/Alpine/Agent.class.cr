@@ -6,16 +6,14 @@ DEFAULT_ISO_FILENAME = "alpine-virt-3.25.1-x86_64.iso"
 @bootstrapper : Bootstrap
 @cmdd_provisioner : CMDDProvisioner
 @iso_provisioner : ISOProvisioner
-@binary_updater : BinaryUpdater
 @runtime_probe_installer : RuntimeProbeInstaller
+@apk_installer : APKInstaller
 @iso_build_mutex : Mutex
 @iso_build_running = false
 getter vm : QEMU::VM
 getter interaction : QEMU::Interaction
 getter run : Alpine::Run
-def bootstrap : Bool
-  @bootstrapper.call
-end
+def bootstrap : Bool; @bootstrapper.call; end
 def guest_provisioned? : Bool
   @bootstrapper.provisioned?
 end
@@ -28,9 +26,9 @@ include Boot
 include CMDDIntegration
 include BinaryUpdate
 include RuntimeProbe
+include PackageManagement
 include ISOBuildExecution
 include ISOBuild
 include MKISO
 include ISOValidation
-include ISOUpdate
 include Terminate

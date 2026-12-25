@@ -1,6 +1,7 @@
 include BootSource
 include GuestResources
 include CacheLogging
+include Provisioners
 
 def initialize
   @run = Alpine::Run.new
@@ -22,14 +23,8 @@ def initialize
     @vm, @interaction, @run, @package_cache
   )
   guest_agent = Bootstrap::QMPGuestAgent.new(@vm, @interaction)
-  @cmdd_provisioner = CMDDProvisioner.new(guest_agent, @run,
-    @package_cache, @vm.shared_path)
-  @iso_provisioner = ISOProvisioner.new(guest_agent, @run,
-    @package_cache, @vm.shared_path)
-  @binary_updater = BinaryUpdater.new(
-    guest_agent, @package_cache, @vm.shared_path
-  )
-  @runtime_probe_installer = RuntimeProbeInstaller.new(guest_agent,
-    @run, @vm.shared_path)
+  @cmdd_provisioner, @iso_provisioner,
+    @runtime_probe_installer, @apk_installer =
+      build_provisioners(guest_agent)
   @iso_build_mutex = Mutex.new; @terminated = false
 end

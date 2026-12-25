@@ -2,9 +2,16 @@ module SpecSupport
   def self.with_state_directory(&block : String ->)
     File.tempfile("alpine-agent-state") do |file|
       directory = "#{file.path}.state"
+      previous = ENV["XDG_STATE_HOME"]?
+      ENV["XDG_STATE_HOME"] = directory
       begin
         yield directory
       ensure
+        if previous
+          ENV["XDG_STATE_HOME"] = previous
+        else
+          ENV.delete("XDG_STATE_HOME")
+        end
         remove(directory)
       end
     end

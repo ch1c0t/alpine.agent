@@ -12,6 +12,7 @@ console, and exposes a small interactive REPL.
 - A running LavinMQ instance configured for
   [global-amqp_channel](https://github.com/ch1c0t/crystal.global-amqp_channel)
 - tmux
+- OpenSSL for the Agent's persistent APK signing key
 
 The QEMU implementation is provided by
 [ch1c0t/crystal.qemu](https://github.com/ch1c0t/crystal.qemu).
@@ -66,7 +67,7 @@ Each invocation creates a private, persistent directory under
 - `guest-console/ocr.log` — OCR text captured after guest-console commands
   return to the root prompt.
 - `cmdd-build.log` — streamed guest stdout and stderr while preparing
-  the static `cmdd` binary in `cmdd` mode.
+  the Agent-signed `cmdd` APK in `cmdd` mode.
 
 The `latest` symlink points to the most recently created run directory.
 Previous run directories are retained for diagnosis; they are not deleted
@@ -101,14 +102,42 @@ This boundary keeps the bootstrap easy to reason about: console commands exist
 only to bring up QGA; every later guest operation uses the same structured
 command API.
 
+## Agent-built guest APKs
+
+The runtime probe, `cmdd`, and `alpine.iso` are always installed from
+Agent-built APKs. On a cache miss, the host refreshes the configured
+upstream `main` branch and stages an immutable source snapshot. The
+guest compiles each executable as an unprivileged build user, verifies
+static linkage, and stages the resulting file for APK packaging.
+
+The private RSA key is kept under the host's
+`$XDG_STATE_HOME/alpine.agent/keys/` directory (or
+`~/.local/state/alpine.agent/keys/` when XDG_STATE_HOME is unset).
+It is never stored in the shared 9p directory and is not available to
+the source build process. The host transfers it through QEMU Guest
+Agent file I/O only after compilation has completed. The guest then
+creates the APK with `apk mkpkg --sign-key`, verifies it against an
+Agent-only keyring, and removes temporary key material after signing.
+
+The three tools are not loaded from GitHub Releases, from the legacy
+shared APK cache, or from arbitrary APK/key pairs. Agent-built packages
+are cached under `shared/alpine/apk-cache/agent/`, partitioned by
+package name, source fingerprint, build definition, signing-key
+fingerprint, version, and guest architecture. Compiler and other
+Alpine repository packages continue using the normal signed Alpine
+repositories and the existing shared APK archive cache.
+
+See [docs/AGENT_SIGNED_APKS.md](docs/AGENT_SIGNED_APKS.md) for the
+signing boundary, cache layout, and key rotation procedure.
+
 ## Install and run cmdd
 
 `alpine.agent boot` performs only the basic bootstrap described above. Use
-`alpine.agent cmdd` to perform that same boot and bootstrap, then install the
-static `cmdd` binary. The binary is built only when the shared artifact cache
-does not contain a valid build for the pinned source revision and guest
-architecture. A cache hit reuses the binary without installing the compiler.
-The APK cache is reused for compiler packages.
+`alpine.agent cmdd` to perform that same boot and bootstrap, then build
+and install the Agent-signed `cmdd` APK from `ch1c0t/cmdd:main`.
+The guest caches the signed package by source, build definition,
+Agent key, version, and architecture. The normal Alpine APK cache is
+reused for compiler packages.
 
 Pass a YAML file to execute its command list after installation:
 
@@ -128,32 +157,64 @@ The host copies the file into the VM's shared 9p directory and runs
 `cmdd` against that guest-side copy. Commands run sequentially in the guest.
 The host REPL remains available while provisioning and command execution run.
 
-Install the static Rust runtime probe from the host REPL:
+Install the managed guest tools from the host REPL with the universal
+package commands:
 
 ~~~text
-runtime-probe install
+add runtime-probe
+add cmdd
+add alpine.iso
 ~~~
 
-The installer fetches a pinned revision, builds it inside the Alpine guest,
-verifies static ELF linkage, and installs `/usr/local/bin/alpine-runtime-probe`.
-The binary and `install.log` are retained under
-`shared/alpine/runtime-probe/<agent-run-id>/`, including on installation
-failure. Copy the shared binary to `/tmp` before execution if the 9p mount
-uses `noexec`.
+Each command refreshes the configured upstream `main` branch on the host,
+stages an immutable source snapshot, and checks the Agent-signed APK cache.
+On a valid cache hit, the cached APK is installed without compiling. On a
+cache miss, the guest builds a static executable as the unprivileged
+`agent-build` user, verifies static linkage, packages and signs the APK
+with the Agent key, verifies the signature, caches it, and installs it.
+Release APKs and APK/key pairs in the legacy shared cache are never trusted.
+
+Use `update NAME` to refresh the source and update the installed package.
+The source fingerprint and build definition determine the APK cache key, so
+an unchanged source can still reuse its verified signed APK.
+
+~~~text
+update runtime-probe
+update cmdd
+update alpine.iso
+~~~
+
+The runtime probe installs as `alpine-runtime-probe`; `alpine.iso`
+installs as the APK package `alpine-iso`. The same signed-APK pipeline
+is used by the `cmdd` bootstrap command and by `iso build`/`iso validate`.
+Package logs are retained at
+`shared/alpine/packages/<package>/<agent-run-id>/install.log`,
+including on failure.
+
+`binary list` lists the managed package definitions. The old
+`binary update`, `cmdd update`, `iso update`, and
+`runtime-probe install` command forms are replaced by `add` and
+`update`.
 
 For an ISO whose filename identifies its Alpine release and architecture,
-the cache lives in the QEMU shared directory under:
+the normal repository package archive cache lives in the QEMU shared
+directory under:
 
 ~~~text
 alpine/apk-cache/v3.25/x86_64/
 ~~~
 
 The path is partitioned by Alpine minor release and architecture. It is
-therefore safe to retain package archives for more than one Alpine release or
-guest architecture in the same host shared directory. The default ISO uses
-Alpine 3.25 on x86_64; other recognized ISO names get their own cache
-directory. Disk boots and ISO names that do not identify a release and
-architecture continue to install packages without the persistent cache.
+therefore safe to retain repository package archives for more than one
+Alpine release or guest architecture in the same host shared directory.
+The default ISO uses Alpine 3.25 on x86_64; other recognized ISO names get
+their own cache directory. Disk boots and ISO names that do not identify a
+release and architecture continue to install repository packages without
+the persistent cache.
+
+The Agent-built tool APK cache is separate from this repository package
+archive cache. Files placed in the legacy release-asset layout are ignored
+for the three managed tools.
 
 APK receives `--cache-dir` and `--cache-predownload` for QEMU Guest Agent,
 its dependencies, and the Terminus packages when a stock ISO needs them.
@@ -237,43 +298,22 @@ for that boot-time configuration after QEMU Guest Agent connects. If absent,
 it refreshes APK indexes when either package is missing, installs
 `font-terminus` and `kbd`, and runs `setfont` for the current boot.
 
-The guest-connected REPL started by `alpine.agent boot` controls
-binaries installed in the running Alpine guest. Use the unified updater:
-
-~~~text
-binary list
-binary update alpine.iso
-binary update cmdd
-~~~
-
-Project aliases remain available:
-
-~~~text
-iso update
-iso update /path/to/alpine.iso
-cmdd update
-cmdd update /path/to/cmdd
-~~~
-
-The updater refreshes each project's configured Git branch on the host, or
-snapshots a supplied local Git working tree including uncommitted changes.
-It stages an immutable, content-fingerprinted source snapshot in the QEMU
-shared directory, then builds, verifies, caches, and atomically installs the
-static executable inside the already-running Alpine guest. No guest reboot
-is required. Updating a binary does not build an ISO image or execute a
-cmdd YAML workload.
+The guest-connected REPL manages the three Agent-built tools with
+`add NAME` and `update NAME`; see the package command examples above.
+`binary list` lists the available package names. There are no separate
+`binary update`, `cmdd update`, or `iso update` commands.
 
 Source snapshots live under
-`shared/alpine/bin/sources/<binary>/<fingerprint>`; compiled binaries are
-cached separately under
-`shared/alpine/bin/<binary>/<fingerprint>/<architecture>`.
-The cache identity includes the source snapshot, branch, build definition,
-compiler version, guest architecture, and build format.
+`shared/alpine/bin/sources/<binary>/<fingerprint>`. Agent-signed
+packages are cached under
+`shared/alpine/apk-cache/agent/<package>/<source>/<definition>/<key>/`,
+with version and architecture subdirectories. Each entry has a manifest
+and SHA-256 checksum; cache hits also require APK signature verification.
 
 Adding another project requires a `Binary` definition and a catalog entry.
 Project-specific build requirements remain in that definition; the common
 source updater and guest builder handle the shared lifecycle. The host needs
-Git, but not Crystal or the guest's static-linking toolchain.
+Git and OpenSSL, but not Crystal or the guest's static-linking toolchain.
 
 The ISO itself is still built inside the Alpine guest with Alpine's native
 `mkimage.sh`; Docker is not used. Native ISO build prerequisites are

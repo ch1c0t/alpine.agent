@@ -13,8 +13,9 @@ describe Alpine::Agent::CMDDProvisioner do
       events = [] of String
       run = Alpine::Run.new(directory)
       agent = SpecSupport::GuestAgent.new(events)
+      installer = SpecSupport.apk_installer(agent, run, shared)
       provisioner = Alpine::Agent::CMDDProvisioner.new(
-        agent, run, nil, shared
+        agent, run, nil, shared, installer
       )
       provisioner.install
       provisioner.run(source)

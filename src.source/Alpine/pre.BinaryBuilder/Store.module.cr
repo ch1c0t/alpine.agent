@@ -1,28 +1,33 @@
-private def store_commands : Array(String)
+private def store_package : String
   [
-    "  echo 'Storing cached binary'",
-    "  mkdir -p \"$cache_dir\"",
-    "  cache_tmp=\"$cache.tmp.$$\"",
-    "  install -m 755 'bin/#{@binary.name}' \"$cache_tmp\"",
-    "  mv -f \"$cache_tmp\" \"$cache\"",
-    "  (cd \"$cache_dir\" && sha256sum '#{@binary.name}' " +
-      "> '#{@binary.name}.sha256')",
-    "  compiler_version=\"$(crystal --version | sed -n '1p')\"",
-    "  manifest_tmp=\"$manifest.tmp.$$\"",
-    manifest_command,
-    "  mv -f \"$manifest_tmp\" \"$manifest\"",
-    "  echo 'Cached binary stored'",
-    "  cd /",
-  ]
+    "mkdir -p \"$cache_dir\"",
+    "cache_tmp=\"$package.tmp.$$\"",
+    "install -m 644 '#{Alpine::BinaryBuilder::SIGNED_APK}' " +
+      "\"$cache_tmp\"",
+    "mv -f \"$cache_tmp\" \"$package\"",
+    "checksum_tmp=\"$checksum.tmp.$$\"",
+    "sha256sum \"$package\" > \"$checksum_tmp\"",
+    "mv -f \"$checksum_tmp\" \"$checksum\"",
+    "compiler_version=\"$(#{@binary.compiler_name} --version | " +
+      "sed -n '1p')\"",
+    "shards_version=\"$(shards --version 2>/dev/null || true)\"",
+    "manifest_tmp=\"$manifest.tmp.$$\"",
+    manifest_fields,
+    "mv -f \"$manifest_tmp\" \"$manifest\"",
+  ].join("\n")
 end
 
-private def manifest_command : String
+private def manifest_fields : String
   [
-    "  printf 'format: %s\\nsource: %s\\narchitecture: %s\\n' " +
-      "'#{BUILD_FORMAT}' '#{@binary.revision}' \"$(uname -m)\" > " +
-      "\"$manifest_tmp\"",
-    "  printf 'linkage: static\\ndefinition: %s\\ncompiler: %s\\n' " +
-      "'#{@binary.fingerprint}' \"$compiler_version\" >> " +
-      "\"$manifest_tmp\"",
+    "printf 'format: %s\\npackage: %s\\nversion: %s\\nsource: %s\\n' " +
+      "'#{Alpine::BinaryBuilder::BUILD_FORMAT}' " +
+      "'#{@binary.package_name}' '#{apk_version}' " +
+      "'#{@binary.revision}' > \"$manifest_tmp\"",
+    "printf 'definition: %s\\narchitecture: %s\\nkey: %s\\n' " +
+      "'#{@binary.fingerprint}' \"$architecture\" " +
+      "'#{@key_fingerprint}' >> \"$manifest_tmp\"",
+    "printf 'compiler: %s\\nshards: %s\\n' " +
+      "\"$compiler_version\" \"$shards_version\" " +
+      ">> \"$manifest_tmp\"",
   ].join("\n")
 end
