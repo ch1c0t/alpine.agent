@@ -9,11 +9,11 @@ end
 
 private def rust_command : String
   [
-    'version="$(rustc --version)"',
+    "version=\"$(rustc --version)\"",
     "host=\"$(rustc -vV | sed -n 's/^host: //p')\"",
-    'RUSTC_VERSION="$version" RUSTC_HOST="$host" \',
-    "  rustc --edition=2021 -C opt-level=1 \",
-    "  -C target-feature=+crt-static \",
+    "RUSTC_VERSION=\"$version\" RUSTC_HOST=\"$host\" \\",
+    "  rustc --edition=2021 -C opt-level=1 \\",
+    "  -C target-feature=+crt-static \\",
     "  '#{@binary.target}' -o 'bin/#{@binary.name}'",
   ].join("\n")
 end
