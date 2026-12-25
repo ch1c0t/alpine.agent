@@ -1,6 +1,3 @@
-include Git
-include ValidateSource
-
 private def prepare_source(&on_output : String ->) : Nil
   if @local_source
     validate_source
