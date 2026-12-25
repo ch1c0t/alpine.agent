@@ -19,6 +19,14 @@ getter source_path : String?
 include Fingerprint
 include Validate
 
+def rust? : Bool
+  target.ends_with?(".rs")
+end
+
+def compiler_name : String
+  rust? ? "rustc" : "crystal"
+end
+
 def initialize(
   @name : String,
   @repository : String,
