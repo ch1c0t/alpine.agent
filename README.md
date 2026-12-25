@@ -134,12 +134,19 @@ Install the static Rust runtime probe from the host REPL:
 runtime-probe install
 ~~~
 
-The installer fetches a pinned revision, builds it inside the Alpine guest,
-verifies static ELF linkage, and installs `/usr/local/bin/alpine-runtime-probe`.
-The binary and `install.log` are retained under
-`shared/alpine/runtime-probe/<agent-run-id>/`, including on installation
-failure. Copy the shared binary to `/tmp` before execution if the 9p mount
-uses `noexec`.
+The host REPL downloads the `v0.1.0` APK and its matching public
+signing key from the probe project's GitHub Release. It installs the
+verified package as `/usr/bin/alpine-runtime-probe`; Rust and the
+toolchain are not installed in the running guest. The install stream
+is saved at
+`shared/alpine/packages/alpine-runtime-probe/<agent-run-id>/install.log`,
+including when installation fails.
+
+The `cmdd` mode installs `cmdd` from its signed APK as
+`/usr/bin/cmdd`. The guest REPL installs `alpine-iso` on demand
+before `iso validate` or `iso build`; its APK declares the native
+Alpine image-building tools as runtime dependencies. Their install logs
+use the same shared package-log directory.
 
 For an ISO whose filename identifies its Alpine release and architecture,
 the cache lives in the QEMU shared directory under:
