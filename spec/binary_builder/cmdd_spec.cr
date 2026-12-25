@@ -6,11 +6,19 @@ describe Alpine::BinaryBuilder do
     binary = Alpine::CMDD::BINARY
     builder = Alpine::BinaryBuilder.new(binary, nil, "agent-key-id")
     command = builder.command
-    command.should contain("apk --no-network --cache-dir")
+    command.should contain(
+      "mirror='https://dl-cdn.alpinelinux.org/alpine/v'"
+    )
+    command.should contain(
+      "apk_repositories=\"-X $mirror/main -X $mirror/community\""
+    )
+    command.should contain("apk $apk_repositories --no-network")
+    command.should contain(
+      "apk $apk_repositories --cache-dir \"$apk_cache\" update"
+    )
     command.should contain("/mnt/shared/alpine/apk-cache/v")
     command.should contain("readlink /etc/apk/cache")
     command.should contain("ln -s \"$apk_cache\" /etc/apk/cache")
-    command.should contain("apk --cache-dir \"$apk_cache\" update")
     command.should contain("SHARDS_CACHE_PATH")
     command.should contain("/mnt/shared/alpine/shards-cache")
     command.should contain("shards install --local")
