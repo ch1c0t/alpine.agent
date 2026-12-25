@@ -31,6 +31,9 @@ def initialize
   @binary_updater = BinaryUpdater.new(
     guest_agent, @package_cache, @vm.shared_path
   )
+  @runtime_probe_installer = RuntimeProbeInstaller.new(
+    guest_agent, @run, @vm.shared_path
+  )
   @iso_build_mutex = Mutex.new
   @terminated = false
 end
