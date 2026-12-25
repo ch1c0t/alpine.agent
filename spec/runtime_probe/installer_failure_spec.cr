@@ -18,7 +18,8 @@ describe Alpine::RuntimeProbeInstaller do
       end
       error.to_s.should contain(installer.log_path)
       log = File.read(installer.log_path)
-      log.should contain("[stdout] partial")
+      log.should contain("[stdout] cmdd build ")
+      log.should contain("partial")
       log.should contain("build failed")
     end
   end
