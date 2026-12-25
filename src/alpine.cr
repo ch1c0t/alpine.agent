@@ -955,6 +955,32 @@ module Alpine
   end
 
   class RuntimeProbeInstaller
+    module Git
+      private def run_git(
+        arguments : Array(String),
+        &on_output : String ->
+      ) : Nil
+        yield("$ git #{arguments.join(" ")}\n")
+        output = IO::Memory.new
+        status = Process.run(
+          "git", arguments, output: output, error: output
+        )
+        result = output.to_s
+        yield(result) unless result.empty?
+        raise "git command failed: #{arguments.join(" ")}" unless
+          status.success?
+      end
+    end
+
+    module ValidateSource
+      private def validate_source : Nil
+        entry = File.join(@checkout_path, "build-alpine-runtime-probe.sh")
+        main = File.join(@checkout_path, "src", "main.rs")
+        raise "Runtime probe source is incomplete" unless
+          File.file?(entry) && File.file?(main)
+      end
+    end
+
     module PrepareSource
       include Git
       include ValidateSource
@@ -1036,6 +1062,11 @@ module Alpine
     end
 
     module Install
+      include PrepareSource
+      include StageSource
+      include ExecuteBuild
+      include Output
+      
       def install(&on_output : Symbol, String ->) : Nil
         Dir.mkdir_p(@directory)
         File.write(@log_path, "")
@@ -1047,32 +1078,6 @@ module Alpine
         message = "Runtime probe installation failed: #{error}"
         record(:stderr, "#{message}\n", &on_output)
         raise "#{message}. Shared log: #{@log_path}"
-      end
-    end
-
-    module Git
-      private def run_git(
-        arguments : Array(String),
-        &on_output : String ->
-      ) : Nil
-        yield("$ git #{arguments.join(" ")}\n")
-        output = IO::Memory.new
-        status = Process.run(
-          "git", arguments, output: output, error: output
-        )
-        result = output.to_s
-        yield(result) unless result.empty?
-        raise "git command failed: #{arguments.join(" ")}" unless
-          status.success?
-      end
-    end
-
-    module ValidateSource
-      private def validate_source : Nil
-        entry = File.join(@checkout_path, "build-alpine-runtime-probe.sh")
-        main = File.join(@checkout_path, "src", "main.rs")
-        raise "Runtime probe source is incomplete" unless
-          File.file?(entry) && File.file?(main)
       end
     end
 
@@ -1088,10 +1093,7 @@ module Alpine
     @source_directory : String
     getter log_path : String
     getter binary_path : String
-    include PrepareSource
-    include StageSource
-    include ExecuteBuild
-    include Output
+    include Install
     def initialize(
       @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
       @run : Alpine::Run,
@@ -1113,7 +1115,6 @@ module Alpine
       @binary_path = File.join(@directory, "alpine-runtime-probe")
     end
   end
-
   class Binary
     module Fingerprint
       def fingerprint : String
