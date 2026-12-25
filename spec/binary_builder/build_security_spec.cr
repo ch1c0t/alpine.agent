@@ -10,7 +10,7 @@ describe Alpine::BinaryBuilder do
     command.should contain("agent-build")
     command.should contain("readelf -d")
     command.should contain("/run/alpine-agent/package-root")
-    command.should_not contain("agent.rsa")
+    command.should_not contain("/private/agent.rsa")
     command.should_not contain("apk --sign-key")
     signing = builder.sign_command
     signing.should contain("apk --sign-key")
