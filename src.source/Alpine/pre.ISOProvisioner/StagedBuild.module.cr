@@ -5,8 +5,6 @@ private def build_to_shared_command(
   settings : MKISOConfig
 ) : String
   [
-    install_builder_command,
-    build_tools_command,
     "set +e",
     "build_output=$(alpine.iso build #{shell_quote(guest_config)} 2>&1)",
     "build_status=$?",
