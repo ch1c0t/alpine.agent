@@ -12,7 +12,7 @@ describe Alpine::BinaryBuilder do
     command.should contain(binary.package_name)
     command.should contain("verify")
     command.should contain(binary.revision)
-    command.should contain(binary.fingerprint[0, 12])
+    command.should contain(binary.fingerprint)
     command.should contain("AGENT_APK_CACHE_HIT")
     command.should_not contain("/private/agent.rsa")
   end
