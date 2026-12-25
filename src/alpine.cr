@@ -1429,8 +1429,13 @@ module Alpine
       private def install_package : String
         [
           "apk del '#{@binary.package_name}' >/dev/null 2>&1 || true",
+          "install -d -m 755 '#{Alpine::BinaryBuilder::INSTALL_KEYRING}'",
+          "cp -a /etc/apk/keys/. " +
+            "'#{Alpine::BinaryBuilder::INSTALL_KEYRING}/'",
+          "install -m 644 '#{Alpine::BinaryBuilder::KEYRING}/agent.rsa.pub' " +
+            "'#{Alpine::BinaryBuilder::INSTALL_KEYRING}/agent.rsa.pub'",
           "apk --no-network --force-non-repository --keys-dir " +
-            "'#{Alpine::BinaryBuilder::KEYRING}' add \"$package\"",
+            "'#{Alpine::BinaryBuilder::INSTALL_KEYRING}' add \"$package\"",
         ].join("\n")
       end
     end
@@ -1533,6 +1538,7 @@ module Alpine
     KEY_ROOT = "/run/alpine-agent"
     CACHE_ROOT = "/mnt/shared/alpine/apk-cache/agent"
     KEYRING = "#{KEY_ROOT}/keyring"
+    INSTALL_KEYRING = "#{KEY_ROOT}/install-keyring"
     PRIVATE_KEY = "#{KEY_ROOT}/private/agent.rsa"
     SIGNED_APK = "#{KEY_ROOT}/signed.apk"
     BUILD_FORMAT = "3"
