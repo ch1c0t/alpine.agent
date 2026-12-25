@@ -15,7 +15,7 @@ def apk_add_command(packages : Array(String)) : String
       "ln -s \"$apk_cache\" /etc/apk/cache",
     "fi",
     "if apk $apk_repositories --no-network --cache-dir " +
-      "\"$apk_cache\" --cache-predownload add #{list}; then",
+      "\"$apk_cache\" --cache-predownload add #{list}; then :",
     "else",
     "  echo 'Refreshing Alpine indexes for build dependencies'",
     "  apk $apk_repositories --cache-dir \"$apk_cache\" update",
