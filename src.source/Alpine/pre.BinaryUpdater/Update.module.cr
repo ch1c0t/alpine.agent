@@ -4,8 +4,7 @@ def update(
   version : String = "0.1.0",
   &on_output : Symbol, String ->
 ) : String
-  key = @signing_key || raise "Agent signing key is not configured"
-  writer = @file_writer || raise "Guest file transfer is not configured"
+  key = @signing_key
   source = BinarySourceUpdater.new(binary, @shared_path, source_path)
   revision = source.update { |chunk| on_output.call(:stdout, chunk) }
   build = staged_binary(binary, revision)
@@ -13,7 +12,7 @@ def update(
     key.fingerprint, version)
   begin
     prepare_signing_area
-    writer.write(PUBLIC_KEY_PATH, key.public_key)
+    @guest_agent.write_file(PUBLIC_KEY_PATH, key.public_key)
     @guest_agent.execute(
       "chmod 644 '#{PUBLIC_KEY_PATH}'"
     )
@@ -26,7 +25,7 @@ def update(
       cached ||= chunk.includes?("AGENT_APK_CACHE_HIT")
       on_output.call(stream, chunk)
     end
-    finalize_package(builder, ready, cached, writer, key, &on_output)
+    finalize_package(builder, ready, cached, key, &on_output)
   ensure
     cleanup_signing_area
   end

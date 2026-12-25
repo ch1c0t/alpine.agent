@@ -1,4 +1,8 @@
 require "./bootstrap/console_setup"
+require "./bootstrap/file_transfer"
+require "./bootstrap/guest_agent/Connection"
+require "./bootstrap/guest_agent/Streaming"
 require "./bootstrap/guest_agent"
 require "./bootstrap/provisioner"
+require "./fake_binary_updater"
 require "./state_directory"

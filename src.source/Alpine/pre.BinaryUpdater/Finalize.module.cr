@@ -2,12 +2,11 @@ private def finalize_package(
   builder : BinaryBuilder,
   ready : Bool,
   cached : Bool,
-  writer : GuestFileWriter,
   key : AgentSigningKey,
   &on_output : Symbol, String ->
 ) : Nil
   if ready
-    writer.write(
+    @guest_agent.write_file(
       PRIVATE_KEY_PATH, key.private_key
     )
     @guest_agent.execute(

@@ -4,8 +4,7 @@ PRIVATE_KEY_PATH = "#{KEY_ROOT}/private/agent.rsa"
 @guest_agent : Alpine::Agent::Bootstrap::GuestAgent
 @package_cache : Alpine::PackageCache?
 @shared_path : String
-@signing_key : AgentSigningKey?
-@file_writer : GuestFileWriter?
+@signing_key : AgentSigningKey
 include Update
 include StagedBinary
 include SigningTransfer
@@ -15,7 +14,9 @@ def initialize(
   @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
   @package_cache : Alpine::PackageCache?,
   @shared_path : String,
-  @signing_key : AgentSigningKey? = nil,
-  @file_writer : GuestFileWriter? = nil
+  signing_key : AgentSigningKey? = nil
 )
+  @signing_key = signing_key || AgentSigningKey.new(
+    Alpine::Run.state_directory
+  )
 end

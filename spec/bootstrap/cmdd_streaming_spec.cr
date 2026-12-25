@@ -20,7 +20,9 @@ describe Alpine::Agent::CMDDProvisioner do
       )
       provisioner.install
       output = File.read(run.cmdd_build_log_path)
-      expected = "[stdout] cmdd build output\n"
+      expected = "[stdout] Building Agent-signed APK " +
+        "for cmdd from main\n"
+      expected += "[stdout] cmdd build output\n"
       expected += "[stderr] cmdd build diagnostics\n"
       expected += "[stdout] partial\n"
       output.should eq(expected)
