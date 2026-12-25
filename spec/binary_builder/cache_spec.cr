@@ -4,9 +4,10 @@ require "../../src/alpine"
 describe Alpine::BinaryBuilder do
   it "checks signed metadata for source and build fingerprints" do
     binary = Alpine::ISOProvisioner::BINARY
-    command = Alpine::BinaryBuilder.new(
+    builder = Alpine::BinaryBuilder.new(
       binary, nil, "agent-key-id"
-    ).command
+    )
+    command = builder.command
     command.should contain("/apk-cache/agent/alpine-iso/")
     command.should contain("apk adbdump --format json")
     command.should contain(binary.package_name)
