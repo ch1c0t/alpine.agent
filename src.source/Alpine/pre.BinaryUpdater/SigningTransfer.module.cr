@@ -9,7 +9,7 @@ private def prepare_signing_area : Nil
 end
 
 private def cleanup_signing_area : Nil
-  @guest_agent.execute("rm -rf '/run/alpine-agent'")
-rescue
-  nil
+  command = "rm -rf '/run/alpine-agent' && " +
+    "test ! -e '/run/alpine-agent'"
+  @guest_agent.execute(command)
 end
