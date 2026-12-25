@@ -2587,7 +2587,7 @@ module Alpine
               raise ArgumentError.new("Usage: runtime-probe install")
             end
             ensure_binary_guest
-            context.puts("Installing static Rust runtime probe...")
+            context.puts("Installing Rust runtime probe APK...")
             @agent.install_runtime_probe do |_stream, chunk|
               context.write(chunk)
             end
