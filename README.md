@@ -157,24 +157,44 @@ The host copies the file into the VM's shared 9p directory and runs
 `cmdd` against that guest-side copy. Commands run sequentially in the guest.
 The host REPL remains available while provisioning and command execution run.
 
-Install the static Rust runtime probe from the host REPL:
+Install the managed guest tools from the host REPL with the universal
+package commands:
 
 ~~~text
-runtime-probe install
+add runtime-probe
+add cmdd
+add alpine.iso
 ~~~
 
-The host REPL refreshes
-`ch1c0t/rust.alpine-runtime-probe:main`, compiles a static Rust
-executable as an unprivileged guest user, packages it, and installs the
-APK after verifying its Agent signature. Rust is installed only for
-that build and is not needed to run the probe. The install/build stream
-is saved at
-`shared/alpine/packages/alpine-runtime-probe/<agent-run-id>/install.log`,
-including when installation fails.
+Each command refreshes the configured upstream `main` branch on the host,
+stages an immutable source snapshot, and checks the Agent-signed APK cache.
+On a valid cache hit, the cached APK is installed without compiling. On a
+cache miss, the guest builds a static executable as the unprivileged
+`agent-build` user, verifies static linkage, packages and signs the APK
+with the Agent key, verifies the signature, caches it, and installs it.
+Release APKs and APK/key pairs in the legacy shared cache are never trusted.
 
-`cmdd` and `alpine.iso` use the same Agent-built APK pipeline,
-installing their static executables under `/usr/bin`. All package
-setup logs use the shared package-log directory.
+Use `update NAME` to refresh the source and update the installed package.
+The source fingerprint and build definition determine the APK cache key, so
+an unchanged source can still reuse its verified signed APK.
+
+~~~text
+update runtime-probe
+update cmdd
+update alpine.iso
+~~~
+
+The runtime probe installs as `alpine-runtime-probe`; `alpine.iso`
+installs as the APK package `alpine-iso`. The same signed-APK pipeline
+is used by the `cmdd` bootstrap command and by `iso build`/`iso validate`.
+Package logs are retained at
+`shared/alpine/packages/<package>/<agent-run-id>/install.log`,
+including on failure.
+
+`binary list` lists the managed package definitions. The old
+`binary update`, `cmdd update`, `iso update`, and
+`runtime-probe install` command forms are replaced by `add` and
+`update`.
 
 For an ISO whose filename identifies its Alpine release and architecture,
 the normal repository package archive cache lives in the QEMU shared
