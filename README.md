@@ -128,6 +128,19 @@ The host copies the file into the VM's shared 9p directory and runs
 `cmdd` against that guest-side copy. Commands run sequentially in the guest.
 The host REPL remains available while provisioning and command execution run.
 
+Install the static Rust runtime probe from the host REPL:
+
+~~~text
+runtime-probe install
+~~~
+
+The installer fetches a pinned revision, builds it inside the Alpine guest,
+verifies static ELF linkage, and installs `/usr/local/bin/alpine-runtime-probe`.
+The binary and `install.log` are retained under
+`shared/alpine/runtime-probe/<agent-run-id>/`, including on installation
+failure. Copy the shared binary to `/tmp` before execution if the 9p mount
+uses `noexec`.
+
 For an ISO whose filename identifies its Alpine release and architecture,
 the cache lives in the QEMU shared directory under:
 

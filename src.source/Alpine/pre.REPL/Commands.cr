@@ -7,6 +7,7 @@ include ISOBuild
 include DefaultISOBuild
 include Binary
 include UpdateBinary
+include RuntimeProbe
 
 def initialize(
   @agent : Agent,
@@ -26,4 +27,5 @@ private def register_commands(repl) : Nil
   register_iso(repl)
   register_binary(repl)
   register_cmdd_update(repl)
+  register_runtime_probe(repl)
 end

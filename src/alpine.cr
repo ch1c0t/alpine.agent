@@ -842,17 +842,16 @@ module Alpine
           @vm, @interaction, @run, @package_cache
         )
         guest_agent = Bootstrap::QMPGuestAgent.new(@vm, @interaction)
-        @cmdd_provisioner = CMDDProvisioner.new(
-          guest_agent, @run, @package_cache, @vm.shared_path
-        )
-        @iso_provisioner = ISOProvisioner.new(
-          guest_agent, @run, @package_cache, @vm.shared_path
-        )
+        @cmdd_provisioner = CMDDProvisioner.new(guest_agent, @run,
+          @package_cache, @vm.shared_path)
+        @iso_provisioner = ISOProvisioner.new(guest_agent, @run,
+          @package_cache, @vm.shared_path)
         @binary_updater = BinaryUpdater.new(
           guest_agent, @package_cache, @vm.shared_path
         )
-        @iso_build_mutex = Mutex.new
-        @terminated = false
+        @runtime_probe_installer = RuntimeProbeInstaller.new(guest_agent,
+          @run, @vm.shared_path)
+        @iso_build_mutex = Mutex.new; @terminated = false
       end
     end
   
@@ -872,6 +871,22 @@ module Alpine
         ensure
           @iso_build_mutex.synchronize { @iso_build_running = false }
         end
+      end
+    end
+  
+    module RuntimeProbe
+      def install_runtime_probe(
+        &on_output : Symbol, String ->
+      ) : Nil
+        @runtime_probe_installer.install(&on_output)
+      end
+      
+      def runtime_probe_log_path : String
+        @runtime_probe_installer.log_path
+      end
+      
+      def runtime_probe_binary_path : String
+        @runtime_probe_installer.binary_path
       end
     end
   
@@ -906,6 +921,7 @@ module Alpine
     @cmdd_provisioner : CMDDProvisioner
     @iso_provisioner : ISOProvisioner
     @binary_updater : BinaryUpdater
+    @runtime_probe_installer : RuntimeProbeInstaller
     @iso_build_mutex : Mutex
     @iso_build_running = false
     getter vm : QEMU::VM
@@ -925,6 +941,7 @@ module Alpine
     include Boot
     include CMDDIntegration
     include BinaryUpdate
+    include RuntimeProbe
     include ISOBuildExecution
     include ISOBuild
     include MKISO
@@ -2490,6 +2507,25 @@ module Alpine
         end
       end
     
+      module RuntimeProbe
+        private def register_runtime_probe(repl) : Nil
+          repl.on_command("runtime-probe") do |context, arguments|
+            action = arguments.shift?
+            valid = action == "install" && arguments.empty?
+            unless valid
+              raise ArgumentError.new("Usage: runtime-probe install")
+            end
+            ensure_binary_guest
+            context.puts("Installing static Rust runtime probe...")
+            @agent.install_runtime_probe do |_stream, chunk|
+              context.write(chunk)
+            end
+            context.puts("Installed: #{@agent.runtime_probe_binary_path}")
+            context.puts("Install log: #{@agent.runtime_probe_log_path}")
+          end
+        end
+      end
+    
       module UpdateBinary
         private def update_binary_command(
           context, arguments, name : String? = nil
@@ -2523,6 +2559,7 @@ module Alpine
       include DefaultISOBuild
       include Binary
       include UpdateBinary
+      include RuntimeProbe
       
       def initialize(
         @agent : Agent,
@@ -2542,6 +2579,7 @@ module Alpine
         register_iso(repl)
         register_binary(repl)
         register_cmdd_update(repl)
+        register_runtime_probe(repl)
       end
     end
   
@@ -3063,6 +3101,167 @@ module Alpine
       include ConsoleLog
       include CMDDBuildLog
       include Directories
+    end
+  end
+
+  class RuntimeProbeInstaller
+    module ExecuteBuild
+      private def execute_build(
+        &on_output : Symbol, String ->
+      ) : Nil
+        script = File.join(@guest_directory, "source",
+          "build-alpine-runtime-probe.sh")
+        command = "sh '#{script}' '#{@guest_directory}'"
+        @guest_agent.execute_streaming(
+          command, 1800.seconds
+        ) do |stream, chunk|
+          record(stream, chunk, &on_output)
+        end
+      end
+    end
+  
+    module Git
+      private def run_git(
+        arguments : Array(String),
+        &on_output : String ->
+      ) : Nil
+        yield("$ git #{arguments.join(" ")}\n")
+        output = IO::Memory.new
+        status = Process.run(
+          "git", arguments, output: output, error: output
+        )
+        result = output.to_s
+        yield(result) unless result.empty?
+        raise "git command failed: #{arguments.join(" ")}" unless
+          status.success?
+      end
+    end
+  
+    module Output
+      private def record(
+        stream : Symbol,
+        chunk : String,
+        &on_output : Symbol, String ->
+      ) : Nil
+        File.open(@log_path, "a") do |file|
+          file << "[#{stream}] " << chunk
+          file.flush
+        end
+        on_output.call(stream, chunk)
+      end
+    end
+  
+    module PrepareSource
+      private def prepare_source(&on_output : String ->) : Nil
+        if @local_source
+          validate_source
+          return
+        end
+        source = @checkout_path
+        marker = File.join(source, ".git")
+        unless Dir.exists?(marker)
+          if Dir.exists?(source)
+            raise "Existing runtime probe source is not Git"
+          end
+          Dir.mkdir_p(File.dirname(source))
+          run_git(["clone", "--no-checkout",
+            SOURCE_REPOSITORY, source], &on_output)
+        end
+        run_git(["-C", source, "fetch", "--depth", "1",
+          "origin", SOURCE_REVISION], &on_output)
+        run_git(["-C", source, "checkout", "--force",
+          "--detach", "FETCH_HEAD"], &on_output)
+        validate_source
+      end
+    end
+  
+    module StageSource
+      private def stage_source : Nil
+        Dir.mkdir_p(@source_directory)
+        copy_tree(File.join(@checkout_path, "src"),
+          File.join(@source_directory, "src"))
+        script = "build-alpine-runtime-probe.sh"
+        File.copy(File.join(@checkout_path, script),
+          File.join(@source_directory, script))
+      end
+      
+      private def copy_tree(source : String, target : String) : Nil
+        Dir.mkdir_p(target)
+        Dir.children(source).each do |entry|
+          from = File.join(source, entry)
+          to = File.join(target, entry)
+          if Dir.exists?(from)
+            copy_tree(from, to)
+          elsif File.file?(from)
+            File.copy(from, to)
+          end
+        end
+      end
+    end
+  
+    module ValidateSource
+      private def validate_source : Nil
+        entry = File.join(@checkout_path, "build-alpine-runtime-probe.sh")
+        main = File.join(@checkout_path, "src", "main.rs")
+        raise "Runtime probe source is incomplete" unless
+          File.file?(entry) && File.file?(main)
+      end
+    end
+  
+    module ZInstall
+      include ExecuteBuild
+      include Git
+      include Output
+      include PrepareSource
+      include StageSource
+      include ValidateSource
+      
+      def install(&on_output : Symbol, String ->) : Nil
+        Dir.mkdir_p(@directory)
+        File.write(@log_path, "")
+        File.chmod(@log_path, 0o600)
+        prepare_source { |chunk| record(:stdout, chunk, &on_output) }
+        stage_source
+        execute_build(&on_output)
+      rescue error
+        message = "Runtime probe installation failed: #{error}"
+        record(:stderr, "#{message}\n", &on_output)
+        raise "#{message}. Shared log: #{@log_path}"
+      end
+    end
+  
+    SOURCE_REPOSITORY = "https://github.com/ch1c0t/" +
+      "rust.alpine-runtime-probe.git"
+    SOURCE_REVISION = "240415d4a10a7996fb5dd70cc894beb8ae86a2a1" +
+      "ca42a15c5d33906f9c7204b8"
+    @guest_agent : Alpine::Agent::Bootstrap::GuestAgent
+    @run : Alpine::Run
+    @checkout_path : String
+    @directory : String
+    @guest_directory : String
+    @source_directory : String
+    getter log_path : String
+    getter binary_path : String
+    include ZInstall
+    def initialize(
+      @guest_agent : Alpine::Agent::Bootstrap::GuestAgent,
+      @run : Alpine::Run,
+      shared_path : String,
+      source_path : String? = nil
+    )
+      @local_source = !source_path.nil?
+      @checkout_path = source_path || File.join(
+        Alpine::Run.state_directory, "sources", "runtime-probe"
+      )
+      @directory = File.join(
+        shared_path, "alpine", "runtime-probe", @run.id
+      )
+      @guest_directory = File.join(
+        "/mnt/shared", "alpine", "runtime-probe", @run.id
+      )
+      @source_directory = File.join(@directory, "source")
+      @log_path = File.join(@directory, "install.log")
+      @binary_path = File.join(@directory, "alpine-runtime-probe")
     end
   end
 end

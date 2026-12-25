@@ -22,15 +22,14 @@ def initialize
     @vm, @interaction, @run, @package_cache
   )
   guest_agent = Bootstrap::QMPGuestAgent.new(@vm, @interaction)
-  @cmdd_provisioner = CMDDProvisioner.new(
-    guest_agent, @run, @package_cache, @vm.shared_path
-  )
-  @iso_provisioner = ISOProvisioner.new(
-    guest_agent, @run, @package_cache, @vm.shared_path
-  )
+  @cmdd_provisioner = CMDDProvisioner.new(guest_agent, @run,
+    @package_cache, @vm.shared_path)
+  @iso_provisioner = ISOProvisioner.new(guest_agent, @run,
+    @package_cache, @vm.shared_path)
   @binary_updater = BinaryUpdater.new(
     guest_agent, @package_cache, @vm.shared_path
   )
-  @iso_build_mutex = Mutex.new
-  @terminated = false
+  @runtime_probe_installer = RuntimeProbeInstaller.new(guest_agent,
+    @run, @vm.shared_path)
+  @iso_build_mutex = Mutex.new; @terminated = false
 end
