@@ -6,11 +6,8 @@ private def register_iso(repl) : Nil
       validate_iso(context, arguments)
     when "build"
       build_iso(context, arguments)
-    when "update"
-      update_binary_command(context, arguments, "alpine.iso")
     else
-      usage = "Usage: iso update | "
-      usage += "iso validate CONFIG.yml | "
+      usage = "Usage: iso validate CONFIG.yml | "
       usage += "iso build [CONFIG.yml]"
       raise ArgumentError.new(usage)
     end
