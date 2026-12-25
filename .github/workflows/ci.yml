@@ -39,7 +39,7 @@ jobs:
         run: |
           docker run --rm alpine:3.25 sh -ec '
             apk add --no-cache crystal shards git binutils \
-              gc-static pcre2-static yaml-static rust
+              gc-static pcre2-static yaml-static rust openssl
 
             git clone --depth 1 --branch main \
               https://github.com/ch1c0t/cmdd.git /tmp/cmdd
@@ -76,6 +76,38 @@ jobs:
             ! readelf -l alpine-runtime-probe | grep -q INTERP
             ! readelf -d alpine-runtime-probe 2>/dev/null | grep -q NEEDED
             ./alpine-runtime-probe
+
+            mkdir -p /tmp/agent-keyring
+            openssl genrsa -out /tmp/agent.rsa 2048
+            openssl rsa -in /tmp/agent.rsa -pubout \
+              -out /tmp/agent-keyring/agent.rsa.pub
+
+            make_agent_apk() {
+              package="$1"
+              binary="$2"
+              executable="$3"
+              root="/tmp/agent-package-$package"
+              mkdir -p "$root/usr/bin"
+              install -m 755 "$binary" "$root/usr/bin/$executable"
+              apk --sign-key /tmp/agent.rsa mkpkg \
+                --info "name:$package" \
+                --info "version:0.1.0_git0~1234567890abcdef-r0" \
+                --info "arch:$(apk --print-arch)" \
+                --info "description:Agent-built $package" \
+                --files "$root" --output "/tmp/$package.apk"
+              apk --keys-dir /tmp/agent-keyring \
+                verify "/tmp/$package.apk"
+              apk --no-network --keys-dir /tmp/agent-keyring \
+                add "/tmp/$package.apk"
+              test -x "/usr/bin/$executable"
+            }
+
+            make_agent_apk cmdd /tmp/cmdd/bin/cmdd cmdd
+            make_agent_apk alpine-iso \
+              /tmp/alpine.iso/bin/alpine.iso alpine.iso
+            make_agent_apk alpine-runtime-probe \
+              /tmp/runtime-probe/alpine-runtime-probe \
+              alpine-runtime-probe
           '
 
       - name: Install Crystal dependencies
