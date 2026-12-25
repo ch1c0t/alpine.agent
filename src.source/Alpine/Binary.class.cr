@@ -18,7 +18,6 @@ getter packages : Array(String)
 getter source_path : String?
 include Fingerprint
 include Validate
-
 include Compiler
 def initialize(
   @name : String,
