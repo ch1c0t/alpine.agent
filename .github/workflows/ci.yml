@@ -99,12 +99,8 @@ jobs:
                 verify "/tmp/$package.apk"
               apk adbdump --format json "/tmp/$package.apk" \
                 > "/tmp/$package.json"
-              echo "APK metadata for $package:"
-              cat "/tmp/$package.json"
               tr -d '[:space:]' < "/tmp/$package.json" \
                 > "/tmp/$package.compact.json"
-              echo "Compacted APK metadata:"
-              cat "/tmp/$package.compact.json"
               grep -Fq '"name":"'$package'"' \
                 "/tmp/$package.compact.json"
               grep -Fq '"arch":"'$(apk --print-arch)'"' \
@@ -112,7 +108,7 @@ jobs:
               grep -Fq \
                 '"version":"0.1.0_git0~1234567890abcdef1234567890abcd-r0"' \
                 "/tmp/$package.compact.json"
-              apk --no-network --force-non-repository \\
+              apk --no-network --force-non-repository \
                 --keys-dir /tmp/agent-keyring \
                 add "/tmp/$package.apk"
               test -x "/usr/bin/$executable"
