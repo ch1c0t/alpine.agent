@@ -1,6 +1,6 @@
 private def stage_source(
   revision : String,
-  &on_output : String ->
+  &on_output : String -> 
 ) : Nil
   Dir.mkdir_p(@staged_path)
   target = File.join(@staged_path, revision)
@@ -11,5 +11,6 @@ private def stage_source(
     copy_source_files(temporary)
     File.rename(temporary, target)
   end
+  File.touch(target)
   yield("Staged #{@binary.name} source snapshot #{revision}.\n")
 end
