@@ -1,7 +1,7 @@
 private def build_provisioners(
   guest_agent : Alpine::Agent::Bootstrap::GuestAgent
-) : Tuple(CMDDProvisioner, ISOProvisioner, BinaryUpdater,
-  RuntimeProbeInstaller)
+) : Tuple(CMDDProvisioner, ISOProvisioner,
+  RuntimeProbeInstaller, APKInstaller)
   key = AgentSigningKey.new(Alpine::Run.state_directory)
   binary = BinaryUpdater.new(
     guest_agent, @package_cache, @vm.shared_path, key
@@ -18,5 +18,5 @@ private def build_provisioners(
   probe = RuntimeProbeInstaller.new(
     guest_agent, @run, @vm.shared_path, apk
   )
-  {cmdd, iso, binary, probe}
+  {cmdd, iso, probe, apk}
 end
