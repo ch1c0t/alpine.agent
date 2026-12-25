@@ -7,8 +7,11 @@ module SpecSupport
       begin
         yield directory
       ensure
-        previous ? ENV["XDG_STATE_HOME"] = previous :
+        if previous
+          ENV["XDG_STATE_HOME"] = previous
+        else
           ENV.delete("XDG_STATE_HOME")
+        end
         remove(directory)
       end
     end
