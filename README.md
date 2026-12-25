@@ -298,32 +298,10 @@ for that boot-time configuration after QEMU Guest Agent connects. If absent,
 it refreshes APK indexes when either package is missing, installs
 `font-terminus` and `kbd`, and runs `setfont` for the current boot.
 
-The guest-connected REPL started by `alpine.agent boot` controls
-binaries installed in the running Alpine guest. Use the unified updater:
-
-~~~text
-binary list
-binary update alpine.iso
-binary update cmdd
-~~~
-
-Project aliases remain available:
-
-~~~text
-iso update
-iso update /path/to/alpine.iso
-cmdd update
-cmdd update /path/to/cmdd
-~~~
-
-The updater refreshes each project's configured Git branch on the host, or
-snapshots a supplied local Git working tree including uncommitted changes.
-It stages an immutable, content-fingerprinted source snapshot in the QEMU
-shared directory, then builds a static executable as an unprivileged guest
-user, packages it with apk-tools, signs it with the Agent key after the build,
-verifies it, caches the signed APK, and installs it in the running guest.
-No guest reboot is required. Updating a binary does not build an ISO image
-or execute a cmdd YAML workload.
+The guest-connected REPL manages the three Agent-built tools with
+`add NAME` and `update NAME`; see the package command examples above.
+`binary list` lists the available package names. There are no separate
+`binary update`, `cmdd update`, or `iso update` commands.
 
 Source snapshots live under
 `shared/alpine/bin/sources/<binary>/<fingerprint>`. Agent-signed
