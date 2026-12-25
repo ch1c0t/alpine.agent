@@ -41,12 +41,23 @@ jobs:
             apk add --no-cache crystal shards git binutils \
               gc-static pcre2-static yaml-static rust openssl
             apk update
+            mkdir -p /tmp/alpine-apk-cache
+            apk --cache-dir /tmp/alpine-apk-cache update
+            apk --cache-dir /tmp/alpine-apk-cache \
+              --cache-predownload add curl
+            apk del curl
+            apk --no-network --cache-dir /tmp/alpine-apk-cache add curl
+            test -x /usr/bin/curl
+            apk del curl
 
             git clone --depth 1 --branch main \
               https://github.com/ch1c0t/cmdd.git /tmp/cmdd
             cd /tmp/cmdd
             mkdir -p bin
+            export SHARDS_CACHE_PATH=/tmp/alpine-shards-cache
             shards install
+            rm -rf lib
+            shards install --local
             crystal build src/bin/cmdd.cr --release --static \
               --no-debug -o bin/cmdd
             ! readelf -l bin/cmdd | grep -q INTERP
