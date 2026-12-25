@@ -7,7 +7,8 @@ private def store_commands : Array(String)
     "  mv -f \"$cache_tmp\" \"$cache\"",
     "  (cd \"$cache_dir\" && sha256sum '#{@binary.name}' " +
       "> '#{@binary.name}.sha256')",
-    "  compiler_version=\"$(crystal --version | sed -n '1p')\"",
+    "  compiler_version=\"$(#{@binary.compiler_name} --version | " +
+      "sed -n '1p')\"",
     "  manifest_tmp=\"$manifest.tmp.$$\"",
     manifest_command,
     "  mv -f \"$manifest_tmp\" \"$manifest\"",
