@@ -40,7 +40,7 @@ private key directly through QEMU Guest Agent file I/O to
 `/run/alpine-agent/private/agent.rsa`. The guest uses
 `apk --sign-key ... mkpkg`, then verifies the resulting APK using an
 isolated keyring containing only the Agent public key. The APK is
-installed with `--no-network`; the temporary key material and staging
+installed with `--no-network --force-non-repository`; the temporary key material and staging
 directory are removed after success or failure.
 
 The public key fingerprint is included in the cache identity and
