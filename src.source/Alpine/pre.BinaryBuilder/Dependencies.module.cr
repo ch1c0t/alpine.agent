@@ -3,7 +3,8 @@ def apk_add_command(packages : Array(String)) : String
   [
     "release=\"$(cut -d. -f1,2 /etc/alpine-release)\"",
     "architecture=\"$(apk --print-arch)\"",
-    "apk_cache='/mnt/shared/alpine/apk-cache/v'\"$release\"/\"$architecture\"",
+    "apk_cache='/mnt/shared/alpine/apk-cache/v'" +
+      "\"$release\"/\"$architecture\"",
     "mkdir -p \"$apk_cache\"",
     "if apk --no-network --cache-dir \"$apk_cache\" " +
       "--cache-predownload add #{list}; then",
