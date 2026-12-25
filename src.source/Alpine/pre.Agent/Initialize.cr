@@ -23,6 +23,8 @@ def initialize
     @vm, @interaction, @run, @package_cache
   )
   guest_agent = Bootstrap::QMPGuestAgent.new(@vm, @interaction)
-  initialize_provisioners(guest_agent)
+  @cmdd_provisioner, @iso_provisioner,
+    @binary_updater, @runtime_probe_installer =
+      build_provisioners(guest_agent)
   @iso_build_mutex = Mutex.new; @terminated = false
 end
