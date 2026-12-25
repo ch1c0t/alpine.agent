@@ -101,22 +101,33 @@ This boundary keeps the bootstrap easy to reason about: console commands exist
 only to bring up QGA; every later guest operation uses the same structured
 command API.
 
-## Guest APK release dependencies
+## Guest APK cache and source fallback
 
-The runtime probe, cmdd, and alpine.iso are installed from versioned
-GitHub Releases. Their APKs and matching public signing keys must be
-published before the Agent integration is deployed. The initial merge,
-tag, verification, and dependency rationale are documented in
-[docs/GUEST_APK_RELEASES.md](docs/GUEST_APK_RELEASES.md).
+Prebuilt APKs are optional. For a cache hit, place each signed APK and
+its matching public key in the shared APK cache directory. The agent
+installs that local package with APK signature verification enabled.
+When either file is absent, it refreshes the project's `main` branch
+on the host, stages an immutable source snapshot in the shared
+directory, and builds a static executable inside the Alpine guest.
+No GitHub Release or tag is required for a source build.
+
+The expected x86_64 cache entries are `<package>-x86_64.apk` and
+`<package>.rsa.pub` in
+`shared/alpine/apk-cache/v3.25/x86_64/`. Only a matching APK/key pair
+is used; otherwise the source-build path is selected. See
+[docs/GUEST_APK_RELEASES.md](docs/GUEST_APK_RELEASES.md) for optional
+release publication and cache preparation.
 
 ## Install and run cmdd
 
 `alpine.agent boot` performs only the basic bootstrap described above. Use
 `alpine.agent cmdd` to perform that same boot and bootstrap, then install the
-static `cmdd` binary. The binary is built only when the shared artifact cache
-does not contain a valid build for the pinned source revision and guest
-architecture. A cache hit reuses the binary without installing the compiler.
-The APK cache is reused for compiler packages.
+static `cmdd` binary. The agent first looks for
+`cmdd-x86_64.apk` and `cmdd.rsa.pub` in the shared APK cache. When
+that pair is absent, it refreshes `ch1c0t/cmdd:main` and builds
+`cmdd` statically in the guest. A content- and architecture-specific
+binary cache avoids recompilation when the source and toolchain are
+unchanged. The APK cache is reused for compiler packages.
 
 Pass a YAML file to execute its command list after installation:
 
@@ -142,19 +153,20 @@ Install the static Rust runtime probe from the host REPL:
 runtime-probe install
 ~~~
 
-The host REPL downloads the `v0.1.0` APK and its matching public
-signing key from the probe project's GitHub Release. It installs the
-verified package as `/usr/bin/alpine-runtime-probe`; Rust and the
-toolchain are not installed in the running guest. The install stream
-is saved at
+The host REPL installs a cached signed APK when both the APK and
+matching public key are available. Otherwise, it refreshes
+`ch1c0t/rust.alpine-runtime-probe:main` and compiles a static Rust
+executable in the guest. Rust is installed only for that build and is
+not needed to run the probe. The install/build stream is saved at
 `shared/alpine/packages/alpine-runtime-probe/<agent-run-id>/install.log`,
 including when installation fails.
 
-The `cmdd` mode installs `cmdd` from its signed APK as
-`/usr/bin/cmdd`. The guest REPL installs `alpine-iso` on demand
-before `iso validate` or `iso build`; its APK declares the native
-Alpine image-building tools as runtime dependencies. Their install logs
-use the same shared package-log directory.
+`cmdd` and `alpine.iso` follow the same cache-first behaviour. If a
+matching signed APK pair is absent, the agent builds from
+`ch1c0t/cmdd:main` or `ch1c0t/alpine.iso:main` and installs the
+static executable under `/usr/local/bin`. The ISO builder's normal
+runtime tools are installed by its own build/configuration workflow.
+All package setup logs use the shared package-log directory.
 
 For an ISO whose filename identifies its Alpine release and architecture,
 the cache lives in the QEMU shared directory under:
@@ -169,6 +181,12 @@ guest architecture in the same host shared directory. The default ISO uses
 Alpine 3.25 on x86_64; other recognized ISO names get their own cache
 directory. Disk boots and ISO names that do not identify a release and
 architecture continue to install packages without the persistent cache.
+
+For optional prebuilt tool APKs, copy the signed release assets into this
+same directory. For example, `cmdd-x86_64.apk` must be accompanied by
+`cmdd.rsa.pub`. The same naming convention applies to
+`alpine-iso` and `alpine-runtime-probe`. These release assets are
+separate from APK's hashed repository-package cache entries.
 
 APK receives `--cache-dir` and `--cache-predownload` for QEMU Guest Agent,
 its dependencies, and the Terminus packages when a stock ISO needs them.
