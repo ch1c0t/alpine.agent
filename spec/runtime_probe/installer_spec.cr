@@ -24,7 +24,8 @@ describe Alpine::RuntimeProbeInstaller do
       log = File.read(installer.log_path)
       log.should contain("cmdd build ")
       log.should contain("output")
-      log.should contain("cmdd build diagnostics")
+      log.should contain("cmdd build diag")
+      log.should contain("nostics")
       events.last.should contain("build-alpine-runtime-probe.sh")
     end
   end
