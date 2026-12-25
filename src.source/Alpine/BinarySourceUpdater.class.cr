@@ -7,6 +7,7 @@
 include Commands
 include Checkout
 include PrepareSource
+include FallbackSource
 include Revision
 include SourceFiles
 include Stage
