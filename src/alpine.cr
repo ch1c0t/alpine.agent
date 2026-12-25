@@ -909,8 +909,8 @@ module Alpine
       module Provisioners
         private def build_provisioners(
           guest_agent : Alpine::Agent::Bootstrap::GuestAgent
-        ) : Tuple(CMDDProvisioner, ISOProvisioner, BinaryUpdater,
-          RuntimeProbeInstaller)
+        ) : Tuple(CMDDProvisioner, ISOProvisioner,
+          RuntimeProbeInstaller, APKInstaller)
           key = AgentSigningKey.new(Alpine::Run.state_directory)
           binary = BinaryUpdater.new(
             guest_agent, @package_cache, @vm.shared_path, key
@@ -927,7 +927,7 @@ module Alpine
           probe = RuntimeProbeInstaller.new(
             guest_agent, @run, @vm.shared_path, apk
           )
-          {cmdd, iso, binary, probe}
+          {cmdd, iso, probe, apk}
         end
       end
     
@@ -957,7 +957,7 @@ module Alpine
         )
         guest_agent = Bootstrap::QMPGuestAgent.new(@vm, @interaction)
         @cmdd_provisioner, @iso_provisioner,
-          @binary_updater, @runtime_probe_installer =
+          @runtime_probe_installer, @apk_installer =
             build_provisioners(guest_agent)
         @iso_build_mutex = Mutex.new; @terminated = false
       end
@@ -979,6 +979,32 @@ module Alpine
         ensure
           @iso_build_mutex.synchronize { @iso_build_running = false }
         end
+      end
+    end
+  
+    module PackageManagement
+      def add_package(
+        name : String,
+        &on_output : Symbol, String ->
+      ) : Nil
+        install_package(name, &on_output)
+      end
+      
+      def update_package(
+        name : String,
+        &on_output : Symbol, String ->
+      ) : Nil
+        install_package(name, &on_output)
+      end
+      
+      private def install_package(
+        name : String,
+        &on_output : Symbol, String ->
+      ) : Nil
+        binary = BinaryCatalog.fetch(name)
+        @apk_installer.install(
+          binary.package_name, binary, "0.1.0", &on_output
+        )
       end
     end
   
@@ -1028,8 +1054,8 @@ module Alpine
     @bootstrapper : Bootstrap
     @cmdd_provisioner : CMDDProvisioner
     @iso_provisioner : ISOProvisioner
-    @binary_updater : BinaryUpdater
     @runtime_probe_installer : RuntimeProbeInstaller
+    @apk_installer : APKInstaller
     @iso_build_mutex : Mutex
     @iso_build_running = false
     getter vm : QEMU::VM
@@ -1048,11 +1074,11 @@ module Alpine
     include CMDDIntegration
     include BinaryUpdate
     include RuntimeProbe
+    include PackageManagement
     include ISOBuildExecution
     include ISOBuild
     include MKISO
     include ISOValidation
-    include ISOUpdate
     include Terminate
   end
 
@@ -1543,8 +1569,9 @@ module Alpine
     end
     
     def self.fetch(name : String) : Binary
+      name = "alpine-runtime-probe" if name == "runtime-probe"
       all.find { |binary| binary.name == name } ||
-        raise ArgumentError.new("Unknown binary: #{name}")
+        raise ArgumentError.new("Unknown package: #{name}")
     end
   end
 
@@ -2760,29 +2787,12 @@ module Alpine
         private def register_binary(repl) : Nil
           repl.on_command("binary") do |context, arguments|
             action = arguments.shift?
-            case action
-            when "list"
-              raise ArgumentError.new("Usage: binary list") unless
-                arguments.empty?
-              @agent.binary_definitions.each do |binary|
-                context.puts(binary.name)
-              end
-            when "update"
-              update_binary_command(context, arguments)
-            else
-              raise ArgumentError.new(
-                "Usage: binary list | binary update NAME [SOURCE_PATH]"
-              )
+            unless action == "list" && arguments.empty?
+              raise ArgumentError.new("Usage: binary list")
             end
-          end
-        end
-        
-        private def register_cmdd_update(repl) : Nil
-          repl.on_command("cmdd") do |context, arguments|
-            action = arguments.shift?
-            raise ArgumentError.new("Usage: cmdd update [SOURCE_PATH]") unless
-              action == "update"
-            update_binary_command(context, arguments, "cmdd")
+            @agent.binary_definitions.each do |binary|
+              context.puts(binary.name)
+            end
           end
         end
       end
@@ -2857,11 +2867,8 @@ module Alpine
               validate_iso(context, arguments)
             when "build"
               build_iso(context, arguments)
-            when "update"
-              update_binary_command(context, arguments, "alpine.iso")
             else
-              usage = "Usage: iso update | "
-              usage += "iso validate CONFIG.yml | "
+              usage = "Usage: iso validate CONFIG.yml | "
               usage += "iso build [CONFIG.yml]"
               raise ArgumentError.new(usage)
             end
@@ -2938,6 +2945,42 @@ module Alpine
         end
       end
     
+      module PackageManagement
+        private def register_package_management(repl) : Nil
+          repl.on_command("add") do |context, arguments|
+            package_command(context, arguments, false)
+          end
+          repl.on_command("update") do |context, arguments|
+            package_command(context, arguments, true)
+          end
+        end
+        
+        private def package_command(context, arguments, update : Bool) : Nil
+          name = arguments.shift?
+          raise ArgumentError.new("Package name required") unless name
+          usage = "Usage: #{update ? "update" : "add"} NAME"
+          raise ArgumentError.new(usage) unless arguments.empty?
+          ensure_binary_guest
+          action = update ? "Updating" : "Adding"
+          context.puts("#{action} #{name}...")
+          callback = ->(stream : Symbol, chunk : String) {
+            context.write(chunk)
+          }
+          if update
+            @agent.update_package(name, &callback)
+          else
+            @agent.add_package(name, &callback)
+          end
+          context.puts("#{name} is installed in the Alpine guest.")
+        end
+        
+        private def ensure_binary_guest : Nil
+          return if @agent.guest_provisioned?
+          message = "Guest bootstrap is running; retry when it finishes"
+          raise message unless @agent.bootstrap
+        end
+      end
+    
       module RuntimeProbe
         private def register_runtime_probe(repl) : Nil
           repl.on_command("runtime-probe") do |context, arguments|
@@ -2989,8 +3032,7 @@ module Alpine
       include ISOBuild
       include DefaultISOBuild
       include Binary
-      include UpdateBinary
-      include RuntimeProbe
+      include PackageManagement
       
       def initialize(
         @agent : Agent,
@@ -3009,8 +3051,7 @@ module Alpine
         register_font(repl)
         register_iso(repl)
         register_binary(repl)
-        register_cmdd_update(repl)
-        register_runtime_probe(repl)
+        register_package_management(repl)
       end
     end
   
