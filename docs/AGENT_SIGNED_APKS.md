@@ -9,11 +9,16 @@ directory are ignored.
 
 ## Source and build
 
-Each package operation refreshes the configured upstream `main` branch
-on the Debian host, then stages an immutable source snapshot in the shared
-directory. The signed APK cache is checked using source, build definition,
-Agent key, version, and architecture. A valid hit is installed directly;
-a miss builds, signs, verifies, caches, and installs the APK:
+The `add` command is cache-first: it reuses the latest staged source
+snapshot or the host's local checkout and does not fetch upstream when a
+local source is available. `update` tries to refresh the configured
+upstream `main` branch first, then falls back to a staged snapshot or
+existing checkout if the fetch is unavailable. New source is staged
+immutably in the shared directory.
+
+The signed APK cache is checked using source, build definition, Agent key,
+version, and architecture. A valid hit is installed directly; a miss builds,
+signs, verifies, caches, and installs the APK:
 
 - `ch1c0t/rust.alpine-runtime-probe:main` — Rust, static musl build.
 - `ch1c0t/cmdd:main` — Crystal and Shards, static build.
@@ -81,16 +86,37 @@ hit requires all of the following:
 - a matching SHA-256 checksum;
 - a valid APK signature under the Agent-only keyring.
 
-If any check fails, the source is refreshed and the package is rebuilt.
-The old shared layout
+If any check fails, `add` rebuilds from its selected local source, while
+`update` attempts to refresh from upstream and falls back to local source
+when the refresh is unavailable. The old shared layout
 `shared/alpine/apk-cache/v3.25/x86_64/` is used only for ordinary
 Alpine repository packages such as build dependencies. Any tool APKs
 or keys copied into that directory are ignored.
 
-## Alpine repository packages
+## Offline build dependencies
 
-Compiler toolchains and dependencies are still installed from the
-configured Alpine repositories. Their signatures are verified using
-Alpine's normal trusted keys, and the existing shared package archive
-cache remains enabled. Only the three managed guest tools use the
-Agent signing key.
+The guest selects the Alpine repository cache from its own release and
+architecture, not from the ISO filename. The cache path is
+`shared/alpine/apk-cache/v<major.minor>/<architecture>/`. It stores
+repository indexes as well as APK archives. Build dependency installation
+first uses this cache with `--no-network`; if the cache is incomplete, it
+refreshes indexes and retries with network access.
+
+Crystal projects use a persistent Shards Git cache at
+`shared/alpine/shards-cache/`. The build first runs `shards install
+--local`; when a dependency is absent, it retries normal `shards install`.
+A successful online build populates both caches for subsequent offline use.
+
+A fully offline source build therefore requires a staged source snapshot or
+local checkout, usable signed APK indexes and all required package archives
+for the guest release/architecture, and cached Shards repositories for
+projects such as `cmdd`. A signed APK cache hit does not require the
+compiler or Shards dependencies.
+
+Compiler toolchains and dependencies are installed from the guest's
+configured repositories plus the matching official Alpine `main` and
+`community` repositories derived from `/etc/alpine-release`. This handles
+live boots whose repository list contains only `/media/cdrom/apks`, without
+changing the guest's system repository configuration. Alpine's normal
+trusted keys verify those indexes and packages. Only the three managed
+guest tools use the Agent signing key.

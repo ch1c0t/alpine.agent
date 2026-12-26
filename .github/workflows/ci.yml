@@ -40,13 +40,35 @@ jobs:
           docker run --rm alpine:3.25 sh -ec '
             apk add --no-cache crystal shards git binutils \
               gc-static pcre2-static yaml-static rust openssl
-            apk update
+            mkdir -p /tmp/alpine-apk-cache
+            rm -rf /etc/apk/cache
+            ln -s /tmp/alpine-apk-cache /etc/apk/cache
+            cp /etc/apk/repositories /tmp/alpine-repositories
+            : > /etc/apk/repositories
+            release=$(cut -d. -f1,2 /etc/alpine-release)
+            mirror="https://dl-cdn.alpinelinux.org/alpine/v$release"
+            apk_repositories="-X $mirror/main -X $mirror/community"
+            apk $apk_repositories --cache-dir \
+              /tmp/alpine-apk-cache update
+            find /tmp/alpine-apk-cache -name "APKINDEX*" \
+              | grep -q .
+            apk $apk_repositories --cache-dir \
+              /tmp/alpine-apk-cache --cache-predownload add curl
+            apk del curl
+            apk $apk_repositories --no-network --cache-dir \
+              /tmp/alpine-apk-cache add curl
+            test -x /usr/bin/curl
+            apk del curl
+            mv /tmp/alpine-repositories /etc/apk/repositories
 
             git clone --depth 1 --branch main \
               https://github.com/ch1c0t/cmdd.git /tmp/cmdd
             cd /tmp/cmdd
             mkdir -p bin
+            export SHARDS_CACHE_PATH=/tmp/alpine-shards-cache
             shards install
+            rm -rf lib
+            shards install --local
             crystal build src/bin/cmdd.cr --release --static \
               --no-debug -o bin/cmdd
             ! readelf -l bin/cmdd | grep -q INTERP
